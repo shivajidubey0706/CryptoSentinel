@@ -1,0 +1,42 @@
+PASS  first visit shows the sign-in modal
+PASS  focus starts inside the modal (e-mail field)
+PASS  Tab keeps focus inside the modal
+PASS  Escape closes it (continue as guest)
+PASS  welcome flag stored (no secrets in storage)
+PASS  modal not shown again on next page
+PASS  modal not shown again on return to home
+PASS  guest can browse market data
+PASS  header Sign in opens the modal
+PASS  empty submit shows field errors  — Enter your e-mail address. | Enter your password.
+PASS  invalid e-mail and short password rejected client-side  — That does not look like a valid e-mail address. | Use at least 10 characters.
+PASS  password visibility toggle shows the password
+PASS  signup through the real backend succeeds  — Account created
+PASS  modal closes after success
+PASS  backend session reports the new user
+PASS  session cookie is HttpOnly (not visible to JS)
+PASS  password not stored in browser storage
+PASS  session persists across reload
+PASS  protected watchlist page renders for the user
+PASS  watchlist write + read persists
+PASS  watchlist write without CSRF token is refused  — 403
+PASS  Ask AI panel opens
+PASS  focus moves to the question box
+PASS  missing AI key → clear configuration message  — Ask AI is not configured. No AI provider key is set on the server. Add ANTHROPIC_API_KEY=… (or OPENAI_API_KEY=… plus AI_
+PASS  page-aware suggestions shown
+PASS  send is disabled while not configured (no fake answer)
+PASS  Escape closes Ask AI
+PASS  stacked bars: arrow keys show a read-out
+PASS  forecast chart has text summary and keyboard read-out  — 61 daily closes up to 23 Oct 2026 (last close $81,189). 7-day forecast for 30 Oct 2026: +1.09% ($82,072), 80% range $75,654 to $85,766. Use 
+PASS  logout ends the session
+PASS  protected API refuses after logout  — 401
+PASS  no console errors in desktop run
+PASS  mobile: first-visit modal shown
+PASS  mobile: modal fits the screen
+PASS  reduced motion: coin drift disabled
+PASS  mobile: continue as guest closes the modal
+PASS  mobile: no horizontal overflow on home
+PASS  mobile: no horizontal overflow on markets
+PASS  mobile: Ask AI opens full-width  — 390
+PASS  no console errors in mobile run
+
+40/40 checks passed. Test account: (deleted after the run)

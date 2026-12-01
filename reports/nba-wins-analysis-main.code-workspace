@@ -1,0 +1,12 @@
+{
+	"folders": [
+		{
+			"path": "../../nba-wins-analysis-main"
+		},
+		{
+			"name": "nba-wins-analytics",
+			"path": "../../nba-wins-analysis-main/nba-wins-analytics"
+		}
+	],
+	"settings": {}
+}

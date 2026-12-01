@@ -1,0 +1,23 @@
+# Triggers the deployed backend's daily refresh (new candles → snapshot →
+# predictions). Use this when the backend runs without SCHEDULER_ENABLED
+# (for example on a host that sleeps). Needs repository secrets:
+#   API_BASE_URL  e.g. https://api.example.com
+#   JOB_TOKEN     same value as JOB_TOKEN in the backend environment
+name: Daily market refresh
+on:
+  schedule:
+    - cron: "20 0 * * *"   # 00:20 UTC, after the UTC day closes
+  workflow_dispatch: {}
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wake the API
+        run: curl -fsS --retry 5 --retry-delay 20 --max-time 60 "$API_BASE_URL/health"
+        env: { API_BASE_URL: "${{ secrets.API_BASE_URL }}" }
+      - name: Start the refresh job
+        run: |
+          curl -fsS --max-time 60 -X POST -H "X-Job-Token: $JOB_TOKEN" "$API_BASE_URL/api/v1/jobs/market-refresh"
+        env:
+          API_BASE_URL: "${{ secrets.API_BASE_URL }}"
+          JOB_TOKEN: "${{ secrets.JOB_TOKEN }}"

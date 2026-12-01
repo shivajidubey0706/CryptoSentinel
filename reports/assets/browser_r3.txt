@@ -1,0 +1,28 @@
+PASS  ticker at the very top, 30–38 px tall, nav directly below  — h=34
+PASS  ticker shows 8 leading coins incl. BTC ETH SOL BNB XRP  — BTC ETH BNB XRP SOL TRX DOGE ADA
+PASS  every ticker price matches the backend API (no hardcoded values)  — BTC $80,288 vs 80288.27; ETH $2,328 vs 2328.34; BNB $736.87 vs 736.87
+PASS  direction given in text, not colour alone  — Bitcoin: $80,288, down 0.34% in 24 hours
+PASS  freshness label consistent with provider data (cached never shown as live)  — Cached· Binance · 2s ago | api: cached
+PASS  ticker scrolls continuously
+PASS  seamless loop: duplicate half is identical width (translate -50%)  — 1426.3 / 1426.3
+PASS  duplicate copy hidden from screen readers and keyboard
+PASS  ticker actually moves  — 29.7 px in 1 s
+PASS  pauses on hover
+PASS  resumes when the pointer leaves
+PASS  pause button stops it (aria-pressed)
+PASS  Tab order: skip link → ticker status → 8 coins → pause → logo → nav  — skip-link:Skip to conten | fresh-badge:Cached· Binanc | ticker-item:BTC$80,288▼ -0 | ticker-item:ETH$2,328▼ -1. | ticker-item:BNB$736.87▲ +0 | ticker-item:XRP$1.29▲ +1.3 | ticker-item:SOL$100.91▼ -0 | ticker-item:TRX$0.3292▼ -0 | ticker-item:DOGE$0.0764▼ - | ticker-item:ADA$0.2036▼ -1 | ticker-btn:Pause price ti | shrink-0:CryptoSentinel | nav-link:Markets
+PASS  ticker pauses while a coin link has keyboard focus
+PASS  visible focus ring on ticker items
+PASS  hero: Explore markets + Model performance + freshness pill + real preview chart  — CachedPrices from Binance · candles to 23 Oct 2026
+PASS  hero "Ask AI" opens the assistant; missing key explained with the exact file  — Ask AI is not configured. No AI provider key is set on the server. Add ANTHROPIC_API_KEY=… (or OPENAI_API_KEY=… plus AI_MODEL=…) to C:\Users\shiva\Desktop\CryptoSentinel\
+PASS  send disabled while not configured (no fake answer)
+PASS  Escape closes the assistant
+PASS  no console errors / duplicate-key warnings across 8 pages
+PASS  reduced motion: ticker, light fields, coins and parallax static  — {"track":"none","orb":"none","coin":"none","layer":"none","sw":390,"vw":390,"h":32,"ox":"auto","wide":true}
+PASS  mobile: ticker swipeable and compact  — 32px
+PASS  mobile: horizontal swipe moves the strip
+PASS  mobile: no page overflow  — 390/390
+PASS  mobile: Ask AI button visible
+PASS  no console errors (mobile)
+
+26/26 passed

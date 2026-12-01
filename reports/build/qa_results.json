@@ -1,0 +1,50 @@
+{
+ "file": "C:\\Users\\shiva\\Desktop\\CryptoSentinel\\reports\\CryptoSentinel_Project_Report.pdf",
+ "bytes": 5727264,
+ "pages": 43,
+ "issues": [],
+ "page_size_mm": [
+  209.9,
+  297.0
+ ],
+ "body_font_sizes": {
+  "10.0": 40590,
+  "8.6": 6443,
+  "11.0": 135
+ },
+ "fonts": [
+  "",
+  "BBAAAA+ArialMT",
+  "FBAAAA+Arial-BoldMT",
+  "LAAAAA+Cambria",
+  "MAAAAA+Cambria-Bold",
+  "NAAAAA+Cambria-Italic",
+  "OBAAAA+CambriaMath",
+  "YBAAAA+Consolas"
+ ],
+ "chapters": 23,
+ "outline_entries": 70,
+ "figures": 26,
+ "tables": 23,
+ "references_listed": 44,
+ "max_citation": 44,
+ "links": {
+  "internal": 170,
+  "external": 0
+ },
+ "toc_page_numbers_verified": true,
+ "key_numbers": {
+  "candles": true,
+  "endpoints": true,
+  "models": true,
+  "baseline_selected": true,
+  "dm_worse": true,
+  "pytest": true,
+  "oos_test_rows": true,
+  "wicks": true,
+  "first_day": true,
+  "last_day": true
+ },
+ "markdown_paragraphs_checked": 139,
+ "markdown_paragraphs_in_pdf": 139
+}

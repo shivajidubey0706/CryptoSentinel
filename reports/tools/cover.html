@@ -1,0 +1,31 @@
+<section class="cover">
+<svg class="art" viewBox="0 0 210 297" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<defs>
+<linearGradient id="cv-line" x1="0" x2="1"><stop offset="0" stop-color="#4f8dfd" stop-opacity="0"/><stop offset=".35" stop-color="#4f8dfd" stop-opacity=".9"/><stop offset=".75" stop-color="#2fd3e6" stop-opacity=".9"/><stop offset="1" stop-color="#9a8cfa" stop-opacity=".6"/></linearGradient>
+<linearGradient id="cv-cone" x1="0" x2="1"><stop offset="0" stop-color="#2fd3e6" stop-opacity=".28"/><stop offset="1" stop-color="#9a8cfa" stop-opacity=".08"/></linearGradient>
+<pattern id="cv-grid" width="7" height="7" patternUnits="userSpaceOnUse"><path d="M7 0H0V7" fill="none" stroke="#ffffff" stroke-opacity=".045" stroke-width=".2"/></pattern>
+</defs>
+<rect width="210" height="297" fill="url(#cv-grid)"/>
+{{COVER_CANDLES}}
+<path d="{{COVER_PATH}}" fill="none" stroke="url(#cv-line)" stroke-width=".7"/>
+<path d="M166,{{COVER_LAST_Y}} L206,{{COVER_LAST_Y - 9}} L206,{{COVER_LAST_Y + 10}} Z" fill="url(#cv-cone)"/>
+<path d="M166,{{COVER_LAST_Y}} L206,{{COVER_LAST_Y + 1}}" stroke="#2fd3e6" stroke-width=".5" stroke-dasharray="1.6 1.2"/>
+<circle cx="166" cy="{{COVER_LAST_Y}}" r="1.1" fill="#2fd3e6"/>
+<g stroke="#7fd6e3" stroke-opacity=".22" stroke-width=".25"><line x1="150" y1="40" x2="176" y2="28"/><line x1="176" y1="28" x2="196" y2="46"/><line x1="176" y1="28" x2="188" y2="12"/><line x1="196" y1="46" x2="204" y2="70"/></g>
+<g fill="#7fd6e3" fill-opacity=".55"><circle cx="150" cy="40" r=".9"/><circle cx="176" cy="28" r="1.1"/><circle cx="196" cy="46" r=".9"/><circle cx="188" cy="12" r=".8"/><circle cx="204" cy="70" r=".8"/></g>
+</svg>
+<div class="inner">
+<div class="brand"><svg width="26" height="26" viewBox="0 0 32 32" fill="none"><rect x="2.5" y="2.5" width="27" height="27" rx="8" stroke="#fff" stroke-width="2.6"/><path d="M7.5 19.5 11.5 15l3.5 4 4-7.5 3 3.5" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="24" cy="11" r="2.6" fill="#4f8dfd"/></svg><span>Crypto<em>Sentinel</em></span></div>
+<div class="kind">Major project report</div>
+<h1 class="ctitle">CryptoSentinel: A Real-Time Cryptocurrency Market Analytics and Machine-Learning Price-Forecasting Platform</h1>
+<div class="sub">Verified market data for {{len(COINS)}} cryptocurrencies, causal feature engineering, walk-forward evaluated return forecasts compared against naive baselines, and a full-stack FastAPI + Next.js application.</div>
+<div class="rule"></div>
+<div class="meta">
+<div><span class="lbl">Submitted by</span><b>Shivaji Dubey</b></div>
+<div><span class="lbl">Programme</span><b>B.Tech in Computer Science and Engineering (Data Science)</b></div>
+<div><span class="lbl">Institution</span><b>Manipal University Jaipur</b></div>
+<div><span class="lbl">Academic year · date</span><b>2026–2027 · {{GEN_TXT}}</b></div>
+</div>
+<div class="foot">All statistics, charts and results in this report were produced from the project's own source code, database and test runs on {{GEN_TXT}}. The background artwork is drawn from the stored BTC daily closes (last 240 days); the cone at its end is decorative.</div>
+</div>
+</section>

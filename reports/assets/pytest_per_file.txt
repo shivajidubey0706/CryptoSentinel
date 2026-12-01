@@ -1,0 +1,15 @@
+      2 tests/test_aggregation.py
+      3 tests/test_api.py
+     15 tests/test_assistant.py
+     12 tests/test_auth.py
+      4 tests/test_evaluation.py
+      4 tests/test_features.py
+      3 tests/test_forecasting.py
+      2 tests/test_ingestion.py
+      3 tests/test_market_data.py
+      7 tests/test_market_store.py
+      9 tests/test_price_models.py
+     10 tests/test_providers.py
+     21 tests/test_reliability.py
+      6 tests/test_scheduler_and_api.py
+      6 tests/test_text_processing.py

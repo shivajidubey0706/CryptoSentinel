@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 560" class="diagram" role="img" aria-label="CryptoSentinel system architecture">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4a5568"/></marker></defs>
+<style>.t{font:600 11px Inter,sans-serif;fill:#0b1f3a}.s{font:400 9px Inter,sans-serif;fill:#4a5568}.h{font:700 9px Inter,sans-serif;letter-spacing:.12em;fill:#2563c9}.ln{stroke:#4a5568;stroke-width:1.2;fill:none}</style>
+<rect x="10" y="10" width="740" height="92" rx="10" fill="#f4f7fb" stroke="#d5deea"/>
+
+<rect x="24" y="38" width="170" height="54" rx="7" fill="#fff" stroke="#9db7e0"/><text x="34" y="56" class="t">Binance spot data API</text><text x="34" y="70" class="s">data-api.binance.vision</text><text x="34" y="83" class="s">daily klines · 24 h tickers</text>
+<rect x="204" y="38" width="170" height="54" rx="7" fill="#fff" stroke="#9db7e0"/><text x="214" y="56" class="t">Coinbase Exchange</text><text x="214" y="70" class="s">api.exchange.coinbase.com</text><text x="214" y="83" class="s">fallback candles · stats</text>
+<rect x="384" y="38" width="170" height="54" rx="7" fill="#fff" stroke="#9db7e0"/><text x="394" y="56" class="t">CoinGecko</text><text x="394" y="70" class="s">api.coingecko.com /coins/markets</text><text x="394" y="83" class="s">market cap · supply · volume</text>
+<rect x="564" y="38" width="172" height="54" rx="7" fill="#fff" stroke="#b9b0e8" stroke-dasharray="4 3"/><text x="574" y="56" class="t">LLM provider (optional)</text><text x="574" y="70" class="s">Anthropic / OpenAI-compatible</text><text x="574" y="83" class="s">not configured in this build</text>
+<rect x="10" y="118" width="740" height="268" rx="10" fill="#eef4fd" stroke="#bcd0ee"/>
+
+<rect x="24" y="146" width="168" height="150" rx="7" fill="#fff" stroke="#9db7e0"/><text x="34" y="164" class="t">Ingestion</text>
+<text x="34" y="180" class="s">http.py: pooled client, 5 s connect</text><text x="34" y="192" class="s">timeout, retries + jitter, 3/host</text><text x="34" y="208" class="s">providers.py: normalise and</text><text x="34" y="220" class="s">validate OHLCV, drop open candle</text><text x="34" y="236" class="s">market_store.py: resumable</text><text x="34" y="248" class="s">backfill, upsert, provider fallback,</text><text x="34" y="260" class="s">freshness labels, health probes</text><text x="34" y="280" class="s">scripts/pipeline.py (CLI)</text>
+<path d="M190,170 h0" class="ln"/>
+<rect x="206" y="146" width="160" height="150" rx="7" fill="#fff" stroke="#9db7e0"/><text x="216" y="164" class="t">Storage (SQLite, WAL)</text>
+<ellipse cx="286" cy="186" rx="52" ry="9" fill="#e6f6f8" stroke="#0b8fa3"/><path d="M234,186 v58 a52,9 0 0 0 104,0 v-58" fill="#e6f6f8" stroke="#0b8fa3"/>
+<text x="286" y="212" text-anchor="middle" class="s">ohlcv_daily · tickers</text><text x="286" y="224" class="s" text-anchor="middle">snapshots · pm_* · users</text><text x="286" y="236" class="s" text-anchor="middle">job_runs · provider_status</text>
+<text x="216" y="272" class="s">28 tables, schema v{{E['schema']['schema_version']}}</text><text x="216" y="284" class="s">additive migrations at start-up</text>
+<rect x="380" y="146" width="178" height="150" rx="7" fill="#fff" stroke="#9db7e0"/><text x="390" y="164" class="t">Analytics and ML</text>
+<text x="390" y="180" class="s">indicators.py: SMA/EMA, RSI,</text><text x="390" y="192" class="s">MACD, Bollinger, volatility, VaR</text><text x="390" y="208" class="s">price_models.py: 27 causal</text><text x="390" y="220" class="s">features, walk-forward with</text><text x="390" y="232" class="s">embargo, baselines vs ridge / HGB</text><text x="390" y="248" class="s">versioned joblib artefacts,</text><text x="390" y="260" class="s">inference without retraining</text><text x="390" y="280" class="s">data/models/price/&lt;version&gt;/</text>
+<rect x="572" y="146" width="164" height="150" rx="7" fill="#fff" stroke="#9db7e0"/><text x="582" y="164" class="t">Operations and security</text>
+<text x="582" y="180" class="s">jobs.py: job_runs, provider</text><text x="582" y="192" class="s">health labels, locks</text><text x="582" y="208" class="s">scheduler.py: daily refresh,</text><text x="582" y="220" class="s">weekly training, lease (off)</text><text x="582" y="236" class="s">auth.py: scrypt, sessions,</text><text x="582" y="248" class="s">CSRF, lockout, resets</text><text x="582" y="264" class="s">deps.py: job token (fail closed),</text><text x="582" y="276" class="s">rate limits (slowapi)</text>
+<rect x="24" y="308" width="712" height="66" rx="7" fill="#0b1f3a"/>
+<text x="38" y="328" class="t" style="fill:#fff">REST API /api/v1 · {{len(E['endpoints'])}} endpoints (routers: market, predictions, account, system, assistant + research)</text>
+<text x="38" y="346" class="s" style="fill:#c9d6ea">public market data and forecasts · session + CSRF for user data · X-Job-Token for jobs · JSON errors, no stack traces</text>
+<text x="38" y="362" class="s" style="fill:#c9d6ea">Pydantic validation · per-IP rate limits · health /health and readiness /api/v1/ready</text>
+<rect x="10" y="402" width="740" height="104" rx="10" fill="#f1f8f9" stroke="#b6dde3"/>
+
+<rect x="24" y="430" width="230" height="64" rx="7" fill="#fff" stroke="#8ccbd4"/><text x="34" y="448" class="t">Server-side proxy</text><text x="34" y="462" class="s">/api/backend/* → BACKEND_URL</text><text x="34" y="475" class="s">same-origin cookies, client IP,</text><text x="34" y="487" class="s">shared secret, no-transform streams</text>
+<rect x="266" y="430" width="470" height="64" rx="7" fill="#fff" stroke="#8ccbd4"/><text x="276" y="448" class="t">{{len(E['frontend_pages'])}} pages, SWR data fetching, lightweight-charts and SVG charts</text><text x="276" y="464" class="s">Home · Markets · Coin detail · Predictions · Models · Research · Status · Help · Risk</text><text x="276" y="477" class="s">Sign-in modal, Login / Sign-up / Reset · Watchlist · Account · Ask AI panel · ticker</text><text x="276" y="489" class="s">freshness badges (live / cached / stale), reduced-motion aware animations</text>
+<rect x="290" y="522" width="180" height="30" rx="15" fill="#fff" stroke="#9db7e0"/><text x="380" y="541" text-anchor="middle" class="t">Browser (visitor)</text>
+<path d="M109,92 V144" class="ln" marker-end="url(#ar)"/><path d="M289,92 C289,120 150,118 130,144" class="ln" marker-end="url(#ar)" stroke-dasharray="4 3"/><path d="M469,92 C469,122 170,118 150,144" class="ln" marker-end="url(#ar)"/>
+<path d="M650,92 V144" class="ln" marker-end="url(#ar)" stroke-dasharray="4 3"/>
+<path d="M192,220 H204" class="ln" marker-end="url(#ar)"/><path d="M366,220 H378" class="ln" marker-end="url(#ar)"/><path d="M380,256 H368" class="ln" marker-end="url(#ar)"/>
+<path d="M139,430 V376" class="ln" marker-end="url(#ar)" marker-start="url(#ar)"/>
+<path d="M380,520 V496" class="ln" marker-end="url(#ar)" marker-start="url(#ar)"/><path d="M266,462 H256" class="ln" marker-end="url(#ar)"/>
+<rect x="18" y="18" width="130" height="14" rx="3" fill="#f4f7fb"/><text x="24" y="28" class="h">EXTERNAL SERVICES</text><rect x="18" y="126" width="250" height="14" rx="3" fill="#eef4fd"/><text x="24" y="136" class="h">BACKEND · PYTHON / FASTAPI · SQLITE</text><rect x="18" y="410" width="318" height="14" rx="3" fill="#f1f8f9"/><text x="24" y="420" class="h" style="fill:#0b8fa3">FRONTEND · NEXT.JS 16 / REACT 19 / TYPESCRIPT</text>
+</svg>

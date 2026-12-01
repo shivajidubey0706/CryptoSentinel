@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 230" class="diagram" role="img" aria-label="Walk-forward evaluation design for BTC, 1-day horizon">
+<style>.t{font:600 10.5px Inter,sans-serif;fill:#0b1f3a}.s{font:400 8.8px Inter,sans-serif;fill:#4a5568}.w{font:600 9px Inter,sans-serif;fill:#fff}</style>
+<text x="10" y="18" class="t">Calendar of one model (BTC, 1-day horizon) · dates from the stored model metadata</text>
+<line x1="40" y1="60" x2="740" y2="60" stroke="#c5cdd9"/>
+<rect x="40" y="46" width="70" height="28" fill="#c9d6ea"/><text x="75" y="64" text-anchor="middle" class="t" style="font-size:9px">warm-up + first</text>
+<rect x="110" y="46" width="540" height="28" fill="#2563c9"/><text x="380" y="64" text-anchor="middle" class="w">VALIDATION · out-of-sample, used for model selection · {{V0}} → {{V1}}</text>
+<rect x="650" y="46" width="90" height="28" fill="#c27c0e"/><text x="695" y="64" text-anchor="middle" class="w">TEST (untouched)</text>
+<text x="40" y="90" class="s">{{HS}}</text><text x="110" y="90" class="s">{{V0}}</text><text x="740" y="90" text-anchor="end" class="s">{{T0}} → {{T1}}</text>
+<text x="40" y="104" class="s">first candle</text><text x="110" y="104" class="s">first prediction (≥ 365 training days)</text><text x="740" y="104" text-anchor="end" class="s">last {{TD}} labelled days</text>
+<g transform="translate(0,118)">
+<text x="10" y="12" class="t">One refit block (repeats every {{RF}} days, no shuffling)</text>
+<rect x="40" y="22" width="380" height="22" fill="#9db7e0"/><text x="230" y="37" text-anchor="middle" class="t" style="font-size:9px">training rows: all days t ≤ s − h (targets fully known at s)</text>
+<rect x="420" y="22" width="22" height="22" fill="#fff" stroke="#c42a48" stroke-dasharray="3 2"/><text x="436" y="58" text-anchor="end" class="s" style="fill:#c42a48">h-day embargo</text>
+<rect x="442" y="22" width="120" height="22" fill="#6a55d6"/><text x="502" y="37" text-anchor="middle" class="w">predict days s … s+{{RF}}</text>
+<text x="442" y="70" class="s">s = block start</text>
+<text x="580" y="30" class="s">Imputation and scaling are fitted</text><text x="580" y="42" class="s">inside each refit on its training</text><text x="580" y="54" class="s">rows only. Candidates: no-change,</text><text x="580" y="66" class="s">historical mean, ridge, gradient</text><text x="580" y="78" class="s">boosting (+ 3 direction models).</text>
+<text x="40" y="82" class="s">Selection: lowest validation RMSE (returns) / Brier score (direction), baselines included. The test year is scored with the same</text>
+<text x="40" y="95" class="s">walk-forward but never influences a choice. After evaluation the selected model is refitted on all labelled rows and saved.</text>
+</g>
+</svg>

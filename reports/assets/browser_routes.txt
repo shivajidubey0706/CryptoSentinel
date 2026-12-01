@@ -1,0 +1,14 @@
+PASS /             bg-home       targets  19 blocked 0 animated 0 overflow 0 header sticky
+PASS /markets      bg-market     targets 102 blocked 0 animated 2 overflow 0 header sticky
+PASS /coins/BTC    bg-market     targets  17 blocked 0 animated 2 overflow 0 header sticky
+PASS /predictions  bg-forecast   targets  89 blocked 0 animated 4 overflow 0 header sticky
+PASS /models       bg-network    targets  79 blocked 0 animated 26 overflow 0 header sticky
+PASS /research     bg-flow       targets  20 blocked 0 animated 7 overflow 0 header sticky
+PASS /status       bg-telemetry  targets  27 blocked 0 animated 26 overflow 0 header sticky
+PASS /login        bg-coins      targets  14 blocked 0 animated 6 overflow 0 header sticky
+PASS /signup       bg-coins      targets  18 blocked 0 animated 6 overflow 0 header sticky
+PASS /watchlist    bg-coins      targets  14 blocked 0 animated 6 overflow 0 header sticky
+PASS /help         bg-flow       targets  10 blocked 0 animated 7 overflow 0 header sticky
+scroll PASS y=506 header top=0
+console errors: 0 
+all pages passed

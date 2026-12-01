@@ -1,0 +1,159 @@
+"""Shared HTTP client for the market-data providers.
+
+- One pooled, thread-safe httpx.Client reused for every call (keep-alive,
+  bounded connection pool) instead of a new client per request.
+- Separate connect / read timeouts: an unreachable host fails within
+  CONNECT_TIMEOUT seconds instead of waiting the full read timeout.
+- Bounded retries with exponential back-off and full jitter for transient
+  failures (network errors, timeouts, HTTP 5xx); HTTP 429 honours
+  Retry-After up to `max_wait`; other 4xx are not retried.
+- At most PER_HOST_CONCURRENCY requests in flight per provider host.
+- Error messages are short, safe summaries (category + host), never URLs
+  with keys, headers or response bodies.
+- A small in-memory response cache so dashboard refreshes never hammer a
+  free-tier API.
+TLS certificate verification is always on.
+"""
+
+from __future__ import annotations
+
+import logging
+import random
+import threading
+import time
+from typing import Any
+
+import httpx
+
+from app.config import settings
+
+log = logging.getLogger("cryptosentinel.http")
+
+USER_AGENT = "CryptoSentinel/2.0 (research dashboard)"
+CONNECT_TIMEOUT = 5.0
+PER_HOST_CONCURRENCY = 3
+BACKOFF_CAP = 8.0
+
+_cache: dict[str, tuple[float, Any]] = {}
+_cache_lock = threading.Lock()
+_client: httpx.Client | None = None
+_client_lock = threading.Lock()
+_host_slots: dict[str, threading.BoundedSemaphore] = {}
+
+
+class ProviderError(RuntimeError):
+    """Raised when an external provider cannot return usable data."""
+
+
+def client() -> httpx.Client:
+    global _client
+    with _client_lock:
+        if _client is None or _client.is_closed:
+            _client = httpx.Client(
+                timeout=httpx.Timeout(settings.http_timeout, connect=min(CONNECT_TIMEOUT, settings.http_timeout)),
+                limits=httpx.Limits(max_connections=12, max_keepalive_connections=6, keepalive_expiry=30),
+                follow_redirects=True,
+                verify=True,
+            )
+        return _client
+
+
+def close() -> None:
+    global _client
+    with _client_lock:
+        if _client is not None:
+            _client.close()
+            _client = None
+
+
+def _slot(host: str) -> threading.BoundedSemaphore:
+    with _client_lock:
+        return _host_slots.setdefault(host, threading.BoundedSemaphore(PER_HOST_CONCURRENCY))
+
+
+def describe(exc: Exception) -> str:
+    """Safe one-line category for a transport error."""
+    if isinstance(exc, httpx.ConnectTimeout):
+        return "ConnectTimeout (no connection within the connect timeout)"
+    if isinstance(exc, httpx.ConnectError):
+        return "ConnectError (could not connect: DNS, network or TLS)"
+    if isinstance(exc, httpx.ReadTimeout):
+        return "ReadTimeout (connected but no response in time)"
+    if isinstance(exc, httpx.RemoteProtocolError):
+        return "RemoteProtocolError (connection closed by the provider)"
+    if isinstance(exc, ValueError):
+        return "invalid JSON in response"
+    return type(exc).__name__
+
+
+def backoff(attempt: int, cap: float) -> float:
+    """Full-jitter exponential back-off: uniform(0, min(cap, 2**attempt))."""
+    return random.uniform(0, min(cap, BACKOFF_CAP, 2.0 ** attempt))
+
+
+def get(
+    url: str,
+    *,
+    params: dict | None = None,
+    headers: dict | None = None,
+    ttl: float = 0,
+    expect: str = "json",
+    retries: int | None = None,
+    max_wait: float = 60.0,
+) -> Any:
+    """GET with retries. `max_wait` caps any single back-off sleep; callers on
+    a user request path pass a small value so a provider problem never ties
+    up an API worker."""
+    key = f"{url}?{sorted((params or {}).items())}|{expect}"
+    if ttl:
+        with _cache_lock:
+            hit = _cache.get(key)
+            if hit and time.time() - hit[0] < ttl:
+                return hit[1]
+
+    host = httpx.URL(url).host
+    attempts = (settings.http_retries if retries is None else retries) + 1
+    merged_headers = {"User-Agent": USER_AGENT, "Accept": "application/json" if expect == "json" else "*/*"}
+    merged_headers.update(headers or {})
+    last_error: Exception | None = None
+    for attempt in range(attempts):
+        final = attempt + 1 == attempts
+        try:
+            with _slot(host):
+                resp = client().get(url, params=params, headers=merged_headers)
+            if resp.status_code == 429:
+                last_error = ProviderError(f"rate limited by {host} (HTTP 429)")
+                try:
+                    wait = float(resp.headers.get("Retry-After", 2 ** (attempt + 1)))
+                except ValueError:
+                    wait = 2.0 ** (attempt + 1)
+                if wait > max_wait or final:
+                    raise last_error
+                log.warning("429 from %s, waiting %.0fs", host, wait)
+                time.sleep(wait)
+                continue
+            if resp.status_code >= 500:
+                last_error = ProviderError(f"{host} returned HTTP {resp.status_code}")
+                if not final:
+                    time.sleep(backoff(attempt, max_wait))
+                continue
+            if resp.status_code >= 400:
+                note = {451: " (unavailable for legal reasons: region blocked)", 403: " (forbidden)"}.get(resp.status_code, "")
+                raise ProviderError(f"{host} returned HTTP {resp.status_code}{note}")
+            data = resp.json() if expect == "json" else resp.text
+            if ttl:
+                with _cache_lock:
+                    _cache[key] = (time.time(), data)
+            return data
+        except ProviderError:
+            raise
+        except (httpx.HTTPError, ValueError) as exc:
+            last_error = ProviderError(f"request to {host} failed: {describe(exc)}")
+            if not final:
+                time.sleep(backoff(attempt, max_wait))
+    raise last_error or ProviderError(f"request to {host} failed")
+
+
+def clear_cache() -> None:
+    with _cache_lock:
+        _cache.clear()

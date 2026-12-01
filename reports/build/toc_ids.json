@@ -1,0 +1,342 @@
+[
+ {
+  "level": 0,
+  "title": "Abstract",
+  "id": "abstract"
+ },
+ {
+  "level": 0,
+  "title": "Executive Summary",
+  "id": "executive-summary"
+ },
+ {
+  "level": 1,
+  "title": "1  Introduction and Background",
+  "id": "ch-1"
+ },
+ {
+  "level": 2,
+  "title": "1.1  Cryptocurrency markets",
+  "id": "sec-1-1"
+ },
+ {
+  "level": 2,
+  "title": "1.2  Volatility and historical data",
+  "id": "sec-1-2"
+ },
+ {
+  "level": 2,
+  "title": "1.3  Technical indicators",
+  "id": "sec-1-3"
+ },
+ {
+  "level": 2,
+  "title": "1.4  Machine learning for forecasting",
+  "id": "sec-1-4"
+ },
+ {
+  "level": 2,
+  "title": "1.5  Why frequently refreshed data matters",
+  "id": "sec-1-5"
+ },
+ {
+  "level": 1,
+  "title": "2  Problem Statement",
+  "id": "ch-2"
+ },
+ {
+  "level": 1,
+  "title": "3  Motivation and Significance",
+  "id": "ch-3"
+ },
+ {
+  "level": 1,
+  "title": "4  Objectives",
+  "id": "ch-4"
+ },
+ {
+  "level": 1,
+  "title": "5  Scope",
+  "id": "ch-5"
+ },
+ {
+  "level": 1,
+  "title": "6  Existing Systems and Literature Review",
+  "id": "ch-6"
+ },
+ {
+  "level": 2,
+  "title": "6.1  Market efficiency and predictability",
+  "id": "sec-6-1"
+ },
+ {
+  "level": 2,
+  "title": "6.2  Machine-learning forecasting of cryptocurrencies",
+  "id": "sec-6-2"
+ },
+ {
+  "level": 2,
+  "title": "6.3  Evaluation methodology for time series",
+  "id": "sec-6-3"
+ },
+ {
+  "level": 2,
+  "title": "6.4  Market-data APIs",
+  "id": "sec-6-4"
+ },
+ {
+  "level": 2,
+  "title": "6.5  Gap addressed",
+  "id": "sec-6-5"
+ },
+ {
+  "level": 1,
+  "title": "7  Proposed System and Contributions",
+  "id": "ch-7"
+ },
+ {
+  "level": 1,
+  "title": "8  Dataset and Data Sources",
+  "id": "ch-8"
+ },
+ {
+  "level": 2,
+  "title": "8.1  Supported cryptocurrencies and identifiers",
+  "id": "sec-8-1"
+ },
+ {
+  "level": 2,
+  "title": "8.2  Providers, endpoints and collection method",
+  "id": "sec-8-2"
+ },
+ {
+  "level": 2,
+  "title": "8.3  Timestamps, refresh and retention",
+  "id": "sec-8-3"
+ },
+ {
+  "level": 2,
+  "title": "8.4  Dataset statistics",
+  "id": "sec-8-4"
+ },
+ {
+  "level": 2,
+  "title": "8.5  Data-quality checks",
+  "id": "sec-8-5"
+ },
+ {
+  "level": 2,
+  "title": "8.6  Field dictionary",
+  "id": "sec-8-6"
+ },
+ {
+  "level": 2,
+  "title": "8.7  Provenance pipeline",
+  "id": "sec-8-7"
+ },
+ {
+  "level": 2,
+  "title": "8.8  Licences, attribution and limits",
+  "id": "sec-8-8"
+ },
+ {
+  "level": 1,
+  "title": "9  Data Cleaning and Preprocessing",
+  "id": "ch-9"
+ },
+ {
+  "level": 1,
+  "title": "10  Exploratory Data Analysis",
+  "id": "ch-10"
+ },
+ {
+  "level": 2,
+  "title": "10.1  Price history",
+  "id": "sec-10-1"
+ },
+ {
+  "level": 2,
+  "title": "10.2  Returns and their distribution",
+  "id": "sec-10-2"
+ },
+ {
+  "level": 2,
+  "title": "10.3  Volatility",
+  "id": "sec-10-3"
+ },
+ {
+  "level": 2,
+  "title": "10.4  Co-movement",
+  "id": "sec-10-4"
+ },
+ {
+  "level": 2,
+  "title": "10.5  Trading activity",
+  "id": "sec-10-5"
+ },
+ {
+  "level": 1,
+  "title": "11  System Architecture",
+  "id": "ch-11"
+ },
+ {
+  "level": 1,
+  "title": "12  Technology Stack",
+  "id": "ch-12"
+ },
+ {
+  "level": 1,
+  "title": "13  Machine-Learning Methodology",
+  "id": "ch-13"
+ },
+ {
+  "level": 2,
+  "title": "13.1  Target and horizons",
+  "id": "sec-13-1"
+ },
+ {
+  "level": 2,
+  "title": "13.2  Features",
+  "id": "sec-13-2"
+ },
+ {
+  "level": 2,
+  "title": "13.3  Candidate models",
+  "id": "sec-13-3"
+ },
+ {
+  "level": 2,
+  "title": "13.4  Walk-forward evaluation with embargo",
+  "id": "sec-13-4"
+ },
+ {
+  "level": 2,
+  "title": "13.5  Uncertainty interval",
+  "id": "sec-13-5"
+ },
+ {
+  "level": 2,
+  "title": "13.6  Persistence and inference",
+  "id": "sec-13-6"
+ },
+ {
+  "level": 1,
+  "title": "14  Model Evaluation and Experimental Design",
+  "id": "ch-14"
+ },
+ {
+  "level": 2,
+  "title": "14.1  Metrics",
+  "id": "sec-14-1"
+ },
+ {
+  "level": 2,
+  "title": "14.2  Experimental setup",
+  "id": "sec-14-2"
+ },
+ {
+  "level": 2,
+  "title": "14.3  Results",
+  "id": "sec-14-3"
+ },
+ {
+  "level": 2,
+  "title": "14.4  Interpretation and leakage checks",
+  "id": "sec-14-4"
+ },
+ {
+  "level": 1,
+  "title": "15  Application Features and User Interface",
+  "id": "ch-15"
+ },
+ {
+  "level": 1,
+  "title": "16  Backend APIs and Data Flow",
+  "id": "ch-16"
+ },
+ {
+  "level": 1,
+  "title": "17  Database and Storage Design",
+  "id": "ch-17"
+ },
+ {
+  "level": 1,
+  "title": "18  Security and Reliability",
+  "id": "ch-18"
+ },
+ {
+  "level": 1,
+  "title": "19  Implementation Results and Demonstration",
+  "id": "ch-19"
+ },
+ {
+  "level": 2,
+  "title": "19.1  Verification summary",
+  "id": "sec-19-1"
+ },
+ {
+  "level": 2,
+  "title": "19.2  Job history and scheduler",
+  "id": "sec-19-2"
+ },
+ {
+  "level": 2,
+  "title": "19.3  Research module result",
+  "id": "sec-19-3"
+ },
+ {
+  "level": 1,
+  "title": "20  Challenges and Solutions",
+  "id": "ch-20"
+ },
+ {
+  "level": 1,
+  "title": "21  Limitations",
+  "id": "ch-21"
+ },
+ {
+  "level": 1,
+  "title": "22  Future Scope",
+  "id": "ch-22"
+ },
+ {
+  "level": 1,
+  "title": "23  Conclusion",
+  "id": "ch-23"
+ },
+ {
+  "level": 0,
+  "title": "References",
+  "id": "references"
+ },
+ {
+  "level": 0,
+  "title": "Appendices",
+  "id": "appendices"
+ },
+ {
+  "level": 2,
+  "title": "Appendix A \u2014 Configuration variables (names only)",
+  "id": "appendix-a-configuration-variables-names-only"
+ },
+ {
+  "level": 2,
+  "title": "Appendix B \u2014 Database tables",
+  "id": "appendix-b-database-tables"
+ },
+ {
+  "level": 2,
+  "title": "Appendix C \u2014 Complete API inventory",
+  "id": "appendix-c-complete-api-inventory"
+ },
+ {
+  "level": 2,
+  "title": "Appendix D \u2014 Glossary",
+  "id": "appendix-d-glossary"
+ },
+ {
+  "level": 2,
+  "title": "Appendix E \u2014 Reproducibility",
+  "id": "appendix-e-reproducibility"
+ }
+]

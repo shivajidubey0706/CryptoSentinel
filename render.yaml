@@ -1,0 +1,29 @@
+# Example Render blueprint for the backend (the frontend deploys to Vercel or
+# any Node host; see docs/DEPLOYMENT.md). A persistent disk is required: the
+# SQLite database, user accounts and model artefacts live in /app/data.
+# Render's free web services have no persistent disk and sleep when idle, so
+# this needs a paid instance; otherwise use Postgres-backed hosting (not yet supported).
+services:
+  - type: web
+    name: cryptosentinel-api
+    runtime: docker
+    rootDir: backend
+    plan: starter
+    healthCheckPath: /health
+    disk:
+      name: cs-data
+      mountPath: /app/data
+      sizeGB: 1
+    envVars:
+      - key: JOB_TOKEN
+        generateValue: true
+      - key: PROXY_SHARED_SECRET
+        sync: false
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: SCHEDULER_ENABLED
+        value: "true"
+      - key: CORS_ORIGINS
+        sync: false
+      - key: PUBLIC_SITE_URL
+        sync: false

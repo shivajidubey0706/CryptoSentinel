@@ -1,0 +1,7 @@
+typecheck:
+pass
+lint:
+pass
+build:
+✓ Compiled successfully in 1051ms
+✓ Generating static pages using 11 workers (22/22) in 459ms

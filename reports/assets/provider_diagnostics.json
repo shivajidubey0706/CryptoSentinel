@@ -1,0 +1,123 @@
+{
+ "python": "3.14.8",
+ "httpx": "0.28.1",
+ "openssl": "OpenSSL 3.5.9 29 Sep 2026",
+ "proxy_env": {
+  "HTTPS_PROXY": "not set",
+  "HTTP_PROXY": "not set",
+  "ALL_PROXY": "not set",
+  "NO_PROXY": "not set",
+  "SSL_CERT_FILE": "not set",
+  "REQUESTS_CA_BUNDLE": "not set"
+ },
+ "coingecko_key": "absent",
+ "results": [
+  {
+   "provider": "binance",
+   "host": "data-api.binance.vision",
+   "url": "https://data-api.binance.vision/api/v3/ping",
+   "dns": {
+    "ok": true,
+    "ms": 199,
+    "addresses": [
+     "176.32.71.239",
+     "35.73.5.169",
+     "35.76.160.203",
+     "35.76.86.215"
+    ]
+   },
+   "tcp": {
+    "ok": true,
+    "ms": 151
+   },
+   "tls": {
+    "ok": true,
+    "ms": 327,
+    "version": "TLSv1.2",
+    "expires": "Mar  3 23:59:59 2027 GMT",
+    "issuer": {
+     "countryName": "US",
+     "organizationName": "Amazon",
+     "commonName": "Amazon RSA 2048 M01"
+    }
+   },
+   "http": {
+    "ok": true,
+    "ms": 662,
+    "status": 200,
+    "bytes": 2,
+    "note": null
+   }
+  },
+  {
+   "provider": "coinbase",
+   "host": "api.exchange.coinbase.com",
+   "url": "https://api.exchange.coinbase.com/products/BTC-USD/stats",
+   "dns": {
+    "ok": true,
+    "ms": 8,
+    "addresses": [
+     "104.18.36.178",
+     "172.64.151.78"
+    ]
+   },
+   "tcp": {
+    "ok": true,
+    "ms": 38
+   },
+   "tls": {
+    "ok": true,
+    "ms": 61,
+    "version": "TLSv1.3",
+    "expires": "Dec 11 04:28:57 2026 GMT",
+    "issuer": {
+     "countryName": "US",
+     "organizationName": "Google Trust Services",
+     "commonName": "WE1"
+    }
+   },
+   "http": {
+    "ok": true,
+    "ms": 143,
+    "status": 200,
+    "bytes": 189,
+    "note": null
+   }
+  },
+  {
+   "provider": "coingecko",
+   "host": "api.coingecko.com",
+   "url": "https://api.coingecko.com/api/v3/ping",
+   "dns": {
+    "ok": true,
+    "ms": 280,
+    "addresses": [
+     "104.20.41.132",
+     "172.66.172.219"
+    ]
+   },
+   "tcp": {
+    "ok": true,
+    "ms": 54
+   },
+   "tls": {
+    "ok": true,
+    "ms": 49,
+    "version": "TLSv1.3",
+    "expires": "Jan 23 00:19:19 2027 GMT",
+    "issuer": {
+     "countryName": "US",
+     "organizationName": "Let's Encrypt",
+     "commonName": "YE1"
+    }
+   },
+   "http": {
+    "ok": true,
+    "ms": 476,
+    "status": 200,
+    "bytes": 34,
+    "note": null
+   }
+  }
+ ]
+}
