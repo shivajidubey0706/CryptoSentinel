@@ -1,4 +1,5 @@
 # CryptoSentinel
+<<<<<<< HEAD
 
 **Cryptocurrency market data you can verify, and forecasts that show their track record.**
 
@@ -212,3 +213,6 @@ Every forecast row stores asset, creation time, horizon, model, run id (the mode
 - The sample ends on 2 Dec 2025. Live mode extends prices immediately, but live text history only starts when you begin collecting, so early live forecasts run with imputed sentiment (flagged on the dashboard).
 - FinBERT support is implemented but optional, and wasn't run in the reference environment.
 - Live provider integrations follow the providers' documented response formats and are unit-tested against those shapes. Check them on your machine with `python scripts/pipeline.py refresh-live`; failures are logged on the status page, not hidden.
+=======
+CryptoSentinel – An AI-powered cryptocurrency sentiment analysis platform that analyzes Bitcoin (BTC) and Ethereum (ETH) market sentiment using NLP and historical data visualization to uncover market trends and insights.
+>>>>>>> fc1e5da86601f5b69081095452fcfc6afb277fc9
