@@ -1,6 +1,8 @@
 # Implementation report
 
-Four rounds of work, newest first.
+Five rounds of work, newest first.
+
+- **Round 5 (17 Dec 2026):** production audit on branch `cryptosentinel-production-fixes`. Details below and in [docs/BUG_FIX_REPORT.md](docs/BUG_FIX_REPORT.md).
 
 - **Round 4 (25 Oct 2026):** provider `ConnectError`s traced to the laptop resuming from sleep (not code), plus real reliability fixes.
   - **Security:** job endpoints now fail closed with a strong local `JOB_TOKEN`.
@@ -21,6 +23,41 @@ Four rounds of work, newest first.
 The bug details are in [docs/BUG_FIX_REPORT.md](docs/BUG_FIX_REPORT.md).
 
 ---
+
+# Round 5: production audit (17 Dec 2026)
+
+**Status: fixed and tested locally, not deployed.** The live site keeps its old behaviour until this branch is merged and the settings in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (section 0) are in place.
+
+| Topic | Result |
+| --- | --- |
+| Root cause | The Render backend loses its disk, so it has no candles or models; the daily workflow has no `API_BASE_URL`; old forecasts were not marked as old |
+| Fix | Seed bundle (about 17 MB) restored at start-up, automatic catch-up, stale labels, retries, a workflow that confirms the result |
+| Providers | Binance (primary candles and prices), Coinbase (fallback), CoinGecko (market cap, supply). All three reached and compared on 17 Dec 2026 |
+| Models | Retrained on data to 16 Dec 2026. A baseline is selected for all 36; no ML model beats "no change" significantly ([results](docs/ML_METHODOLOGY.md#5-results-of-the-reference-run)) |
+| New metrics | F1, calibration error, AUC, price MAPE, RMSE relative to no-change |
+| Daily refresh | Three attempts a day by GitHub Actions, plus catch-up on page views. **0 of 15 scheduled runs have succeeded so far** |
+| Weekly training | New workflow `weekly-train.yml`, which opens a pull request. Not run yet: it needs to be on `main` |
+| Database | SQLite kept. Suitable with a persistent disk; the current host has none, so **accounts and watchlists on the live site are lost at every restart** |
+
+## Tests (17 Dec 2026)
+
+| Check | Result |
+| --- | --- |
+| `python -m pytest -q` | 130 passed, 0 failed, 0 skipped |
+| `npm ci`, `typecheck`, `lint`, `build` | All pass; 22 static pages |
+| `verify_models.py` | 36 models loaded, metrics recomputed and inference reproduced; 0 issues |
+| `audit_candles.py --live` | 0 problems |
+| Browser (Chrome, production build, empty-disk backend) | 57 of 58 checks passed on the final build: 18 routes at desktop and phone width, forecasts, stale and outage states, sign-up, watchlist. The one failure was a timeout loading `/login` at phone width; it passed in the previous run and in 15 repeat loads afterwards, and the cause was not found |
+| Refresh job | Two days removed from 18 coins, job called: 401 without a token, 403 with a wrong one, then 36 of 36 forecasts current |
+
+Not tested: the live deployment of this branch, the two workflows on GitHub, the Docker image (Docker is not installed here), real password-reset e-mail, Ask AI answers (no key used).
+
+## Remaining limits
+
+- Forecasts made on the live server after the bundle was saved are lost when it restarts, until it has a disk.
+- A sleeping Render instance takes about a minute to answer the first visitor.
+- GitHub starts scheduled runs late, by 1 to 21 hours so far.
+- The seed bundle adds about 8 MB to the repository each time it is refreshed.
 
 # Round 2: fixes, animations, sign-in modal and Ask AI (25 Oct 2026)
 

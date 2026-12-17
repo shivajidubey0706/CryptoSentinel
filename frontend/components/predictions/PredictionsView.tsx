@@ -134,14 +134,14 @@ function HorizonEvaluation({ symbol, h }: { symbol: string; h: HorizonPrediction
     <Panel title={`${h.horizon}-day horizon: out-of-sample evaluation`}
       sub={<>Validation {fmtDate(h.model?.validation_range[0])} – {fmtDate(h.model?.validation_range[1])} (used to choose the model) · test {fmtDate(h.model?.test_range[0])} – {fmtDate(h.model?.test_range[1])} (never used for any choice). Every prediction below came from a model trained only on earlier data.</>}
       actions={<div className="seg" role="group" aria-label="Period">{(['test', 'validation'] as const).map(s => <button key={s} type="button" aria-pressed={seg === s} onClick={() => setSeg(s)}>{s === 'test' ? 'Test year' : 'Validation'}</button>)}</div>}>
-      <div className="grid gap-5 xl:grid-cols-[1.25fr_1fr]">
+      <div className="grid gap-5">
         <div>
           {oos.error ? <ErrorBox error={oos.error} /> : !oos.data ? <Loading height={240} /> : oos.data.rows.length === 0 ? <Empty title="No out-of-sample rows" /> : (
             <TimeSeriesChart ariaLabel={`Actual vs predicted ${h.horizon}-day returns`} series={series} format={v => fmtPct(v, 1)} height={240} zeroLine />
           )}
           <p className="mt-2 text-[11.5px] leading-5 text-[color:var(--ink-3)]">Bars: what actually happened over the next {h.horizon} day(s). Line: the best machine-learning model&apos;s forecast made beforehand. Forecasts hugging zero mean the model found little to predict.</p>
         </div>
-        <div className="space-y-4 overflow-x-auto">
+        <div className="min-w-0 space-y-4 overflow-x-auto">
           <table className="data-table">
             <caption className="mb-1 text-left text-[12px] font-semibold text-[color:var(--ink-2)]">Return forecast ({seg})</caption>
             <thead><tr><th>Model</th><th className="num">RMSE</th><th className="num">MAE</th><th className="num">Direction</th><th className="num" title="Mean absolute percentage error of the implied price">Price MAPE</th><th className="num" title="RMSE relative to always predicting no change; below 1 is better">vs no-change</th><th className="num">n</th></tr></thead>
