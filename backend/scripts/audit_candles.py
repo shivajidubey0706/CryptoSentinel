@@ -114,6 +114,7 @@ def live_check() -> dict:
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles default to cp1252
     rep = audit()
     if "--live" in sys.argv:
         rep["live"] = live_check()

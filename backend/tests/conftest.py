@@ -39,7 +39,7 @@ def isolated_settings(monkeypatch):
     """Tests never depend on the developer's backend/.env: no job token, no AI
     keys, no live .env reload, unless a test sets them explicitly."""
     patch_settings(monkeypatch, job_token="", anthropic_api_key="", openai_api_key="", ai_provider="", ai_model="",
-                   ai_env_file=None, scheduler_enabled=False)
+                   ai_env_file=None, scheduler_enabled=False, auto_catch_up=False, data_mode="sample")
 
 
 @pytest.fixture()

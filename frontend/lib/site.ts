@@ -1,5 +1,7 @@
 /** Site-wide facts used by metadata and the legal pages. */
-export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000').replace(/\/$/, '');
+export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL
+  || (process.env.VERCEL_PROJECT_PRODUCTION_URL && `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`) // set by Vercel at build time
+  || 'http://localhost:3000').replace(/\/$/, '');
 export const SITE_NAME = 'CryptoSentinel';
 export const SITE_TAGLINE = 'Crypto market data and transparent forecasts';
 export const SITE_DESCRIPTION =

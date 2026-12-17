@@ -1,0 +1,4 @@
+# The seed manifest stores SHA-256 digests: never convert line endings here.
+backend/seed/** -text
+*.joblib binary
+*.gz binary

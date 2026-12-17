@@ -60,7 +60,7 @@ export function DataStatusView() {
   const healthCounts = s.providers.reduce<Record<string, number>>((a, p) => ({ ...a, [p.health]: (a[p.health] ?? 0) + 1 }), {});
   const providersTag = healthCounts.unavailable ? <Tag tone="down">Unavailable</Tag> : healthCounts.degraded ? <Tag tone="warn">Degraded</Tag>
     : healthCounts.healthy === s.providers.length && s.providers.length ? <Tag tone="live">Healthy</Tag> : <Tag tone="observed">Partly checked</Tag>;
-  const behind = s.candles.latest_day ? Math.round((Date.parse(s.candles.expected_latest_day) - Date.parse(s.candles.latest_day)) / 86400000) : null;
+  const behind = s.candles.latest_day ? Math.max(0, Math.round((Date.parse(s.candles.expected_latest_day) - Date.parse(s.candles.latest_day)) / 86400000), s.candles.coins_behind.length ? 1 : 0) : null;
   const ms = s.price_models.status;
   const sched = s.scheduler;
 
@@ -114,6 +114,11 @@ export function DataStatusView() {
         <p className="mb-2 text-[13px] leading-6 text-[color:var(--ink-2)]">
           {sched.mode_note} Scheduled runs recorded: <strong>{sched.scheduled_runs_recorded}</strong>{sched.last_scheduled_run_at ? ` (latest ${fmtDateTime(sched.last_scheduled_run_at)})` : ''}.
         </p>
+        <p className="mb-2 text-[12.5px] leading-5 text-[color:var(--ink-2)]">
+          Storage: this server&apos;s database was created {fmtDateTime(s.storage.database_created_at)}.
+          {s.storage.seed && <> It was filled from the bundle saved {fmtDateTime(s.storage.seed.bundle_created_at)} (candles to {fmtDate(s.storage.seed.candles_through)}).</>}
+          {' '}If that date keeps moving, the host does not keep its disk, and accounts and watchlists are lost at each restart.
+        </p>
         <p className="mb-3 text-[12px] leading-5 text-[color:var(--ink-3)]">
           Jobs are started by the scheduler, by <code className="font-mono">python scripts/pipeline.py daily-refresh</code> on the server, or by an operator calling the job endpoints with the
           server-side <code className="font-mono">X-Job-Token</code>. They cannot be started from this page, because the token must never reach a browser.
@@ -146,7 +151,7 @@ export function DataStatusView() {
           </p>
           <p>
             <strong className="text-[color:var(--fg)]">Evaluation:</strong> {fmtInt(ms.evaluated)} of {fmtInt(ms.active)} have stored walk-forward metrics; a naive baseline was selected for {fmtInt(ms.baseline_selected)}.
-            {' '}{fmtInt(s.price_models.predictions_stored)} predictions stored, latest {fmtDateTime(s.price_models.latest_prediction_at)}.
+            {' '}{fmtInt(ms.predictions_current)} of {fmtInt(ms.active)} forecasts use the newest completed candle; {fmtInt(s.price_models.predictions_stored)} predictions stored, latest {fmtDateTime(s.price_models.latest_prediction_at)}.
           </p>
         </div>
       </Panel>

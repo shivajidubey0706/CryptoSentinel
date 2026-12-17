@@ -26,7 +26,7 @@ from app.config import ASSET_REGISTRY, HORIZONS, settings
 from app.db import get_conn, get_state, init_db
 from app.deps import job_token_state, limiter, require_job_token
 from app.routers import account, assistant, market, predictions, system
-from app.services import forecasting, http, pipeline, scheduler, sentiment
+from app.services import forecasting, http, jobs, pipeline, scheduler, seed, sentiment
 from app.services.aggregation import daily_sentiment
 from app.services.forecasting import CANDIDATE_BY_NAME
 from app.services.market_data import coverage as price_coverage
@@ -38,6 +38,13 @@ log = logging.getLogger("cryptosentinel.api")
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    jobs.close_abandoned_runs()
+    if settings.auto_catch_up:
+        try:
+            seed.restore()  # before serving, so a host with a wiped disk never shows empty pages
+        except Exception:  # noqa: BLE001 — the API still works without it
+            log.exception("seed bundle could not be restored")
+        scheduler.catch_up_in_background()
     if job_token_state() != "configured":
         log.warning("JOB_TOKEN is missing or shorter than 32 characters: the HTTP job endpoints are disabled (fail closed). "
                     "Jobs can still run via scripts/pipeline.py or the scheduler.")

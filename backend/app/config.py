@@ -81,6 +81,7 @@ class Settings:
     snapshot_retention_days: int
     # ── Scheduler ──
     scheduler_enabled: bool
+    auto_catch_up: bool                   # run an overdue daily refresh at start-up / when a page is viewed
     daily_refresh_utc: str                # HH:MM, after the UTC day closes
     weekly_train_weekday: int             # 0=Mon … 6=Sun, -1 disables scheduled training
     # ── Price models ──
@@ -162,6 +163,7 @@ def load_settings() -> Settings:
         stale_after_seconds=int(_env("STALE_AFTER_SECONDS", "900")),
         snapshot_retention_days=int(_env("SNAPSHOT_RETENTION_DAYS", "30")),
         scheduler_enabled=_env_bool("SCHEDULER_ENABLED", False),
+        auto_catch_up=_env_bool("AUTO_CATCH_UP", True),
         daily_refresh_utc=_env("DAILY_REFRESH_UTC", "00:15"),
         weekly_train_weekday=int(_env("WEEKLY_TRAIN_WEEKDAY", "6")),
         pm_horizons=tuple(int(h) for h in _env_list("PM_HORIZONS", "1,7")),

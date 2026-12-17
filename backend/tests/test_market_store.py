@@ -39,7 +39,7 @@ def test_primary_provider_wins_and_gaps_stay_nan(temp_db, monkeypatch):
 
 
 def test_update_resumes_and_falls_back(temp_db, monkeypatch):
-    patch_settings(monkeypatch, ohlcv_providers=("binance", "coinbase"), coins=("BTC",), backfill_start="2024-01-01")
+    patch_settings(monkeypatch, ohlcv_providers=("binance",), coins=("BTC",), backfill_start="2024-01-01")
     end = market_store.last_completed_day()
     calls = []
 
@@ -56,8 +56,11 @@ def test_update_resumes_and_falls_back(temp_db, monkeypatch):
     monkeypatch.setitem(market_store.FETCH, "binance", binance)
     monkeypatch.setitem(market_store.FETCH, "coinbase", coinbase)
     first = market_store.update_candles(trigger="test")
-    assert first["status"] == "ok" and calls == [("binance", date(2024, 1, 1))]
+    # answering without the newest completed day is not success: the gap is reported
+    assert first["status"] == "partial" and first["coins"]["BTC"]["status"] == "behind"
+    assert calls == [("binance", date(2024, 1, 1))]
 
+    patch_settings(monkeypatch, ohlcv_providers=("binance", "coinbase"), coins=("BTC",), backfill_start="2024-01-01")
     second = market_store.update_candles(trigger="test")
     # binance resumes from its own last day minus the overlap, fails, coinbase fills only the newer days
     last_binance = end - timedelta(days=3)
@@ -66,6 +69,17 @@ def test_update_resumes_and_falls_back(temp_db, monkeypatch):
     assert second["coins"]["BTC"]["provider"] == "coinbase" and second["coins"]["BTC"]["errors"]
     df = market_store.candles("BTC")
     assert df.index.max().date() == end and df["close"].notna().all()
+
+
+def test_primary_without_the_newest_day_falls_back_in_the_same_run(temp_db, monkeypatch):
+    patch_settings(monkeypatch, ohlcv_providers=("binance", "coinbase"), coins=("BTC",), backfill_start="2024-01-01")
+    end = market_store.last_completed_day()
+    monkeypatch.setitem(market_store.FETCH, "binance", lambda s, a, b: (_candles(a, (end - a).days), 0))  # one day short
+    monkeypatch.setitem(market_store.FETCH, "coinbase", lambda s, a, b: (_candles(a, (b - a).days + 1), 0))
+    rep = market_store.update_candles(trigger="test")
+    assert rep["status"] == "ok" and rep["coins"]["BTC"]["provider"] == "coinbase"
+    df = market_store.candles("BTC")
+    assert df.index.max().date() == end and df["provider"].value_counts()["coinbase"] == 1
 
 
 def test_all_providers_failing_is_reported_not_hidden(temp_db, monkeypatch):

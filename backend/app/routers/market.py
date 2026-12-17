@@ -12,7 +12,7 @@ from app.config import settings
 from app.deps import limiter, parse_date
 from app.routers._util import clean, coin_symbol, records
 from app.services import indicators as ti
-from app.services import market_store
+from app.services import market_store, scheduler
 
 router = APIRouter(prefix="/api/v1/market", tags=["market"])
 
@@ -36,6 +36,7 @@ SORT_KEYS = {
 @router.get("/overview")
 @limiter.limit("120/minute")
 def overview(request: Request):
+    scheduler.catch_up_in_background()
     data = market_store.coins_overview()
     rows = data["coins"]
     with_change = [r for r in rows if r["price"] and r["price"].get("change_pct_24h") is not None]

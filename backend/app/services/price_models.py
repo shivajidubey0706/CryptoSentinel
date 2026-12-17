@@ -24,9 +24,13 @@ Evaluation (no shuffling anywhere)
        known at s), so overlapping h-day labels never leak.
     3. Imputation and scaling are fitted inside each pipeline on that refit's
        training rows only.
-    4. Model selection (lowest validation RMSE / Brier, baselines included)
-       uses validation predictions only. Test predictions are produced by
-       the same walk-forward but never influence any choice.
+       Validation rows whose h-day target reaches into the test period are
+       dropped too (purge), so selection never sees a test-period price.
+    4. Model selection uses validation predictions only. The best baseline is
+       the default; a machine-learning model replaces it only when its
+       validation loss is lower AND the difference is significant
+       (Diebold–Mariano, p < SELECTION_ALPHA). Test predictions come from the
+       same walk-forward but never influence any choice.
     5. The 80% interval uses the selected regressor's validation residual
        quantiles; its coverage is then measured on the test period.
     6. After evaluation the selected models are refitted on all labelled rows
@@ -55,7 +59,7 @@ from sklearn.preprocessing import StandardScaler
 
 from app.coins import COIN_REGISTRY
 from app.config import BACKEND_DIR, settings
-from app.db import get_conn, utc_now
+from app.db import database_path, get_conn, utc_now
 from app.services import indicators as ti
 from app.services.evaluation import diebold_mariano, forecast_metrics, volatility_regime
 from app.services.jobs import JobRun, job_lock
@@ -63,7 +67,8 @@ from app.services.market_store import candles
 
 log = logging.getLogger("cryptosentinel.price_models")
 
-CODE_VERSION = "pm-1.0.0"
+CODE_VERSION = "pm-1.1.0"
+SELECTION_ALPHA = 0.05   # an ML model must beat the best baseline this convincingly on validation
 ARTIFACT_DIR = BACKEND_DIR / "data" / "models" / "price"
 
 COIN_FEATURES = [
@@ -246,6 +251,9 @@ def walk_forward(data: pd.DataFrame, cols: list[str], horizon: int, seed: int) -
     bt = pd.DataFrame(rows)
     if bt.empty:
         return bt, None
+    # Purge: a validation target R(t, h) with t + h >= test_start is computed
+    # from a test-period price, so those rows belong to neither segment.
+    bt = bt[(bt["date"] >= split["test_start"]) | (bt["date"] < split["test_start"] - timedelta(days=horizon))].copy()
     bt["segment"] = np.where(bt["date"] >= split["test_start"], "test", "validation")
     regime = volatility_regime(data["vol_30"])
     bt["regime"] = bt["date"].map(regime)
@@ -256,17 +264,46 @@ def _clf_metrics(y: np.ndarray, p: np.ndarray) -> dict:
     yb = (y > 0).astype(int)
     pred = (p >= 0.5).astype(int)
     tp = int(((pred == 1) & (yb == 1)).sum())
+    fp, fn = int(((pred == 1) & (yb == 0)).sum()), int(((pred == 0) & (yb == 1)).sum())
     out = {
         "n": int(len(y)), "up_share": float(yb.mean()),
         "accuracy": float((pred == yb).mean()),
         "precision_up": float(tp / pred.sum()) if pred.sum() else None,
         "recall_up": float(tp / yb.sum()) if yb.sum() else None,
+        "f1_up": float(2 * tp / (2 * tp + fp + fn)) if (2 * tp + fp + fn) else None,
         "predicted_up_share": float(pred.mean()),
         "brier": float(brier_score_loss(yb, np.clip(p, 0, 1))),
         "log_loss": float(log_loss(yb, np.clip(p, 1e-6, 1 - 1e-6), labels=[0, 1])),
         "roc_auc": float(roc_auc_score(yb, p)) if yb.min() != yb.max() and np.ptp(p) > 0 else None,
     }
-    return out
+    return out | _calibration(yb, p)
+
+
+def _calibration(yb: np.ndarray, p: np.ndarray, bins: int = 5) -> dict:
+    """Reliability table over equal-count bins of the predicted probability and
+    the expected calibration error (count-weighted |observed − predicted|)."""
+    order = np.argsort(p, kind="stable")
+    table = [{"n": int(len(ix)), "predicted": float(p[ix].mean()), "observed": float(yb[ix].mean())}
+             for ix in np.array_split(order, min(bins, len(p))) if len(ix)]
+    ece = sum(b["n"] * abs(b["observed"] - b["predicted"]) for b in table) / len(p)
+    return {"calibration": table, "ece": float(ece)}
+
+
+def _price_mape(y: np.ndarray, pred: np.ndarray) -> float:
+    """MAPE of the implied PRICE, |P̂(t+h) − P(t+h)| / P(t+h). MAPE of the
+    return itself is undefined near zero, so it is not reported."""
+    return float(np.mean(np.abs(pred - y) / (1 + y)))
+
+
+def select(losses: dict[str, np.ndarray], horizon: int) -> tuple[str, dict]:
+    """Picks a model from per-model validation ERRORS (squared-error loss).
+    The best baseline wins unless the best ML model is significantly better."""
+    mse = {n: float(np.mean(e**2)) for n, e in losses.items()}
+    base = min((n for n in mse if n in BASELINES), key=mse.get)
+    ml = min((n for n in mse if n not in BASELINES), key=mse.get)
+    dm = diebold_mariano(losses[ml], losses[base], horizon)
+    wins = mse[ml] < mse[base] and dm["p_value"] is not None and dm["p_value"] < SELECTION_ALPHA
+    return (ml if wins else base), {"best_baseline": base, "best_ml": ml, "dm_validation": dm, "ml_selected": bool(wins)}
 
 
 def backtest(bt: pd.DataFrame, model: str) -> dict:
@@ -309,19 +346,25 @@ def summarise(bt: pd.DataFrame, horizon: int) -> dict:
     for seg, g in bt.groupby("segment"):
         y = g["y_true"].to_numpy()
         for name in REGRESSORS:
-            s["regression"].setdefault(name, {"label": LABELS[name]})[seg] = forecast_metrics(y, g[name].to_numpy(), g["train_mean"].to_numpy())
+            m = forecast_metrics(y, g[name].to_numpy(), g["train_mean"].to_numpy())
+            zero_rmse = float(np.sqrt(np.mean(y**2)))
+            m |= {"price_mape": _price_mape(y, g[name].to_numpy()), "rmse_vs_zero": m["rmse"] / zero_rmse if zero_rmse > 0 else None}
+            s["regression"].setdefault(name, {"label": LABELS[name]})[seg] = m
         for name in CLASSIFIERS:
             s["classification"].setdefault(name, {"label": LABELS[name]})[seg] = _clf_metrics(y, g[f"p_up:{name}"].to_numpy())
         for reg, gr in g.groupby("regime"):
             s["regimes"].setdefault(seg, {})[reg] = {n: forecast_metrics(gr["y_true"].to_numpy(), gr[n].to_numpy())["rmse"] for n in REGRESSORS} | {"n": int(len(gr))}
 
     val_rmse = {n: m["validation"]["rmse"] for n, m in s["regression"].items() if "validation" in m}
-    val_brier = {n: m["validation"]["brier"] for n, m in s["classification"].items() if "validation" in m}
-    reg = min(val_rmse, key=val_rmse.get)
-    clf = min(val_brier, key=val_brier.get)
-    best_ml = min((n for n in val_rmse if n not in BASELINES), key=val_rmse.get)
+    v = bt[bt["segment"] == "validation"].sort_values("date")
+    up = (v["y_true"] > 0).astype(float)
+    reg, reg_why = select({n: (v["y_true"] - v[n]).to_numpy() for n in REGRESSORS}, horizon)
+    clf, clf_why = select({n: (up - v[f"p_up:{n}"]).to_numpy() for n in CLASSIFIERS}, horizon)
+    best_ml = reg_why["best_ml"]
     s.update({"selected_regressor": reg, "selected_classifier": clf, "best_ml_regressor": best_ml,
-              "selection_rule": "lowest validation RMSE (regression) / Brier score (direction); baselines included",
+              "selection": {"regression": reg_why, "direction": clf_why, "alpha": SELECTION_ALPHA},
+              "selection_rule": "best baseline, unless an ML model has lower validation loss (squared error / Brier) and "
+                                f"the difference is significant (Diebold–Mariano p < {SELECTION_ALPHA})",
               "beats_zero_on_validation": val_rmse[best_ml] < val_rmse["zero"]})
 
     # Interval from validation residuals of the selected regressor, coverage measured on test.
@@ -347,7 +390,8 @@ def summarise(bt: pd.DataFrame, horizon: int) -> dict:
 def _version() -> str:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     cfg = json.dumps({"code": CODE_VERSION, "h": settings.pm_horizons, "test": settings.pm_test_days,
-                      "min": settings.pm_min_train_days, "refit": settings.pm_refit_every, "seed": settings.random_seed}, sort_keys=True)
+                      "min": settings.pm_min_train_days, "refit": settings.pm_refit_every, "seed": settings.random_seed,
+                      "alpha": SELECTION_ALPHA}, sort_keys=True)
     return f"pm-{stamp}-{hashlib.sha1(cfg.encode()).hexdigest()[:6]}"
 
 
@@ -413,7 +457,7 @@ def _train_one(version: str, symbol: str, h: int, data: pd.DataFrame, cols: list
         "data_source": data["provider"].dropna().value_counts().to_dict(),
         "history_start": data["close"].dropna().index.min().strftime("%Y-%m-%d"),
         "train_end_final_fit": labelled.index.max().strftime("%Y-%m-%d"),
-        "validation_range": [split["first_oos"].strftime("%Y-%m-%d"), (split["test_start"] - timedelta(days=1)).strftime("%Y-%m-%d")],
+        "validation_range": [split["first_oos"].strftime("%Y-%m-%d"), bt.loc[bt["segment"] == "validation", "date"].max().strftime("%Y-%m-%d")],
         "test_range": [split["test_start"].strftime("%Y-%m-%d"), split["last"].strftime("%Y-%m-%d")],
         "n_train_final": int(len(labelled)),
         "params": {"ridge_alphas": "logspace(-1, 4, 30) via RidgeCV",
@@ -457,26 +501,58 @@ def active_model(symbol: str, horizon: int) -> dict | None:
 _artifact_cache: dict[str, dict] = {}
 
 
+class ModelUnavailable(RuntimeError):
+    """The active model cannot produce a forecast; the message says why and is
+    safe to show to visitors."""
+
+
 def load_artifact(rel_path: str) -> dict:
     path = (BACKEND_DIR / rel_path).resolve()
     if ARTIFACT_DIR.resolve() not in path.parents:
         raise RuntimeError("artifact path outside the model directory")
     if rel_path not in _artifact_cache:
-        _artifact_cache[rel_path] = joblib.load(path)
+        if not path.is_file():
+            raise ModelUnavailable("The trained model file is missing on this server, so no new forecast can be made.")
+        try:
+            _artifact_cache[rel_path] = joblib.load(path)
+        except Exception as exc:
+            log.exception("cannot load model artefact %s", rel_path)
+            raise ModelUnavailable("The trained model file could not be loaded on this server.") from exc
     return _artifact_cache[rel_path]
 
 
+_dataset_cache: dict[str, tuple[tuple, pd.DataFrame, list[str]]] = {}
+
+
+def _latest_dataset(symbol: str) -> tuple[pd.DataFrame, list[str]]:
+    """`dataset`, reused until a candle of the coin (or of BTC, whose features
+    it uses) changes. Both horizons share it. Callers must not modify it."""
+    with get_conn() as conn:
+        stamp = tuple(tuple(r) for r in conn.execute(
+            "SELECT symbol, COUNT(*), MAX(date), MAX(fetched_at) FROM ohlcv_daily WHERE symbol IN (?, 'BTC') GROUP BY symbol ORDER BY symbol",
+            (symbol,)).fetchall())
+    stamp = (str(database_path()), settings.pm_horizons, settings.ohlcv_providers, stamp)
+    hit = _dataset_cache.get(symbol)
+    if hit is None or hit[0] != stamp:
+        hit = _dataset_cache[symbol] = (stamp, *dataset(symbol))
+    return hit[1], hit[2]
+
+
 def predict(symbol: str, horizon: int, store: bool = True) -> dict | None:
+    """Forecast from the newest usable candle. None when no model is trained;
+    raises ModelUnavailable when one exists but cannot be used."""
     model = active_model(symbol, horizon)
     if not model:
         return None
     art = load_artifact(model["artifact_path"])
-    data, cols = dataset(symbol)
-    if data.empty or cols != art["features"]:
-        return None
+    data, cols = _latest_dataset(symbol)
+    if data.empty:
+        raise ModelUnavailable("No candles are stored for this coin yet.")
+    if cols != art["features"]:
+        raise ModelUnavailable("The available inputs differ from the ones the model was trained on (for example, BTC candles are missing).")
     usable = data.dropna(subset=REQUIRED + ["close"])
     if usable.empty:
-        return None
+        raise ModelUnavailable("Too few recent candles to compute the model's inputs.")
     latest = usable.iloc[[-1]]
     feature_date = latest.index[0]
     reg_name, clf_name, ml_name = art["names"]
@@ -519,6 +595,9 @@ def predict_all(trigger: str = "cli") -> dict:
                     out[f"{symbol}:{h}"] = f"error: {exc}"
         run.n_updated = realize()
         run.details = out
+        failed = [k for k, v in out.items() if v.startswith("error")]
+        if failed:
+            run.status, run.error = ("error" if len(failed) == len(out) else "partial"), f"failed: {', '.join(failed)}"
         return out
 
 

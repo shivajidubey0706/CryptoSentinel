@@ -87,6 +87,19 @@ def provider_call(provider: str) -> Iterator[None]:
         )
 
 
+ABANDONED_AFTER = 3 * 3600  # no job runs this long; a 'running' row older than this lost its process
+
+
+def close_abandoned_runs() -> int:
+    """A process that is killed mid-job leaves its row at 'running' forever.
+    Called at start-up so the history shows what really happened."""
+    cutoff = datetime.fromtimestamp(time.time() - ABANDONED_AFTER, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with get_conn() as conn:
+        return conn.execute(
+            "UPDATE job_runs SET status='error', finished_at=?, error='interrupted: the server stopped during this run' "
+            "WHERE status='running' AND started_at < ?", (utc_now(), cutoff)).rowcount
+
+
 def last_runs() -> list[dict]:
     """Latest run, last success and last failure for each job."""
     with get_conn() as conn:
