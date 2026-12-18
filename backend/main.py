@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 from contextlib import asynccontextmanager
 from datetime import date
 
@@ -35,21 +36,39 @@ from app.services.market_data import price_series
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("cryptosentinel.api")
 
+_data_ready = threading.Event()  # set once the stored data is complete enough to serve
+
+
+def _prepare_data() -> None:
+    """Fills an empty disk from the seed bundle, then starts the background jobs."""
+    try:
+        if settings.auto_catch_up:
+            seed.restore()
+    except Exception:  # noqa: BLE001 — the API still works without it
+        log.exception("seed bundle could not be restored")
+    finally:
+        _data_ready.set()
+    if settings.auto_catch_up:
+        scheduler.catch_up_in_background()
+    if settings.scheduler_enabled:
+        scheduler.start_background()
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    # Uvicorn opens its port only after this function reaches `yield`. Restoring
+    # the bundle can take a minute on a small instance, and hosts such as
+    # Render stop a service whose port stays closed, so it runs in a thread.
     init_db()
     jobs.close_abandoned_runs()
+    _data_ready.clear()
     if settings.auto_catch_up:
-        try:
-            seed.restore()  # before serving, so a host with a wiped disk never shows empty pages
-        except Exception:  # noqa: BLE001 — the API still works without it
-            log.exception("seed bundle could not be restored")
-        scheduler.catch_up_in_background()
+        threading.Thread(target=_prepare_data, name="cs-prepare", daemon=True).start()
+    else:
+        _prepare_data()
     if job_token_state() != "configured":
         log.warning("JOB_TOKEN is missing or shorter than 32 characters: the HTTP job endpoints are disabled (fail closed). "
                     "Jobs can still run via scripts/pipeline.py or the scheduler.")
-    if settings.scheduler_enabled:
-        scheduler.start_background()
     yield
     scheduler.stop_background()
 
@@ -59,6 +78,24 @@ app = FastAPI(lifespan=lifespan, title="CryptoSentinel API", version=forecasting
                           "and a sentiment research study. Research and education only; not investment advice.")
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+
+class _WaitForData:
+    """Until the stored data is loaded, say so instead of showing empty pages.
+    Plain ASGI, so streamed answers and background jobs pass through untouched."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        app, path = self.app, scope.get("path", "")
+        if scope["type"] == "http" and not _data_ready.is_set() and path.startswith("/api/") and path != "/api/v1/health":
+            app = JSONResponse(status_code=503, headers={"Retry-After": "15"},
+                               content={"detail": "The server has just started and is loading its data. Try again in a minute."})
+        await app(scope, receive, send)
+
+
+app.add_middleware(_WaitForData)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=list(settings.cors_origins),
@@ -144,7 +181,7 @@ def _check_job_token(token: str | None) -> None:
 @app.get("/health")
 @app.get("/api/v1/health")
 def health():
-    return {"status": "ok", "version": forecasting.CODE_VERSION, "data_mode": settings.data_mode}
+    return {"status": "ok", "version": forecasting.CODE_VERSION, "data_mode": settings.data_mode, "data_ready": _data_ready.is_set()}
 
 
 @app.get("/api/v1/ready")
