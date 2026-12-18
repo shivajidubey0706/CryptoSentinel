@@ -1,7 +1,7 @@
 # Weekly retraining on a GitHub runner, for backends that cannot train
 # themselves (small instance, sleeping host, no persistent disk). It starts
 # from the bundle in backend/seed/, adds the newest real candles, retrains and
-# re-evaluates every price model, verifies the result and pushes an updated
+# re-evaluates every price model and the sentiment study, verifies the result and pushes an updated
 # bundle to the branch automated/model-refresh with a pull request.
 # Nothing reaches main or production until you merge it.
 #
@@ -38,6 +38,12 @@ jobs:
           python scripts/pipeline.py daily-refresh
       - name: Retrain and evaluate
         run: python scripts/pipeline.py train-price-models
+      - name: Fill days without news from the archive
+        continue-on-error: true   # rate limited; what is missing is tried again next week
+        timeout-minutes: 30
+        run: python scripts/pipeline.py backfill-news
+      - name: Retrain and evaluate the sentiment study
+        run: python scripts/pipeline.py train
       - name: Verify candles, models and predictions
         run: |
           python scripts/audit_candles.py
@@ -45,7 +51,7 @@ jobs:
       - name: Write and test the new bundle
         run: |
           python scripts/pipeline.py export-seed
-          python -m pytest -q tests/test_production_fixes.py -k bundle
+          python -m pytest -q tests/test_production_fixes.py tests/test_research_live.py -k bundle
       - name: Propose the update
         env:
           GH_TOKEN: ${{ github.token }}

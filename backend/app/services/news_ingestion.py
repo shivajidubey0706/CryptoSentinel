@@ -11,6 +11,9 @@ Sources
 - csv                : your own CSV (published_at,title[,body,source,url,symbols]).
 - rss                : public RSS feeds of crypto news sites. Only the latest
                        items, so history accumulates from the day you start.
+- gdelt              : GDELT DOC 2.0 archive, no key. Returns dated headlines of
+                       the sites in GDELT_DOMAINS for past days, so days missed
+                       while the server was off can be filled with real articles.
 - cryptopanic_api    : CryptoPanic developer API (needs CRYPTOPANIC_API_KEY).
 - reddit             : Reddit app-only OAuth (needs REDDIT_CLIENT_ID/SECRET).
 """
@@ -19,10 +22,12 @@ from __future__ import annotations
 
 import calendar
 import logging
-from datetime import datetime, timedelta, timezone
+import re
+import time
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 import httpx
 import pandas as pd
@@ -30,6 +35,7 @@ import pandas as pd
 from app.config import ASSET_REGISTRY, SAMPLE_NEWS, settings
 from app.db import IngestionLog, get_conn, utc_now
 from app.services import http
+from app.services.jobs import provider_call
 from app.services.text_processing import (
     clean_text,
     content_hash,
@@ -45,8 +51,21 @@ log = logging.getLogger("cryptosentinel.news")
 TEMPLATE_KEEP_FIRST = 3  # a digit-stripped text repeated more often than this is a bot template
 
 
+def canonical_url(url: str | None) -> str | None:
+    """The article address without tracking parameters or fragment. Anything
+    that is not a web link is dropped, because the site renders it as a link."""
+    if not url:
+        return None
+    parts = urlparse(str(url).strip())
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return None
+    query = urlencode([(k, v) for k, v in parse_qsl(parts.query) if not k.lower().startswith("utm_")])
+    return urlunparse((parts.scheme, parts.netloc, parts.path, "", query, ""))
+
+
 def ingest_records(records: Iterable[dict]) -> dict:
-    """Stores normalised text records. Each dict needs: source, published_at,
+    """Stores normalised text records. Relevance and sentiment use the headline
+    only, like the historical dataset, so old and new scores are comparable. Each dict needs: source, published_at,
     title. Optional: source_domain, source_type, external_id, body, url,
     tags (iterable of symbols supplied by the source), votes_positive/negative."""
     now = datetime.now(timezone.utc)
@@ -61,7 +80,6 @@ def ingest_records(records: Iterable[dict]) -> dict:
                 continue
             title = clean_text(rec.get("title"))
             body = clean_text(rec.get("body"))[:2000] or None
-            text = title if not body else f"{title}. {body}"
             if not title:
                 stats["future_or_undated"] += 1
                 continue
@@ -71,13 +89,16 @@ def ingest_records(records: Iterable[dict]) -> dict:
             if tagged:
                 assets = {(s, "tag") for s in tagged}
             else:
-                assets = {(s, "keyword") for s in tag_assets(text)}
+                assets = {(s, "keyword") for s in tag_assets(title)}
             if not assets:
                 stats["irrelevant"] += 1
                 continue
 
-            chash = content_hash(title)
-            if conn.execute("SELECT 1 FROM text_records WHERE content_hash = ?", (chash,)).fetchone():
+            chash, url = content_hash(title), canonical_url(rec.get("url"))
+            # the same story can arrive twice with an edited headline or from a second source
+            if conn.execute("SELECT 1 FROM text_records WHERE content_hash = ?", (chash,)).fetchone() or (
+                    url and rec["source"] != "cryptopanic_sample"
+                    and conn.execute("SELECT 1 FROM text_records WHERE url = ?", (url,)).fetchone()):
                 stats["duplicate"] += 1
                 continue
             issue = quality_issue(title)
@@ -93,7 +114,7 @@ def ingest_records(records: Iterable[dict]) -> dict:
                     rec["source"], domain, rec.get("source_type") or source_type_for(domain),
                     str(rec["external_id"]) if rec.get("external_id") is not None else None,
                     published.strftime("%Y-%m-%dT%H:%M:%SZ"), published.strftime("%Y-%m-%d"),
-                    title, body, text, rec.get("url"),
+                    title, body, title, url,
                     rec.get("votes_positive"), rec.get("votes_negative"),
                     chash, template_hash(title), issue, utc_now(),
                 ),
@@ -210,6 +231,145 @@ def fetch_rss(feed_url: str) -> list[dict]:
     return out
 
 
+GDELT_URL = "https://api.gdeltproject.org/api/v2/doc/doc"
+GDELT_MAX = 250          # records per request, the API's own limit
+GDELT_MIN_INTERVAL = 8   # the API allows one request every 5 seconds
+GDELT_RETRY_WAIT = 30    # it also refuses requests under load (HTTP 429); ask again after this long
+# These sites publish dozens of headlines a day. An archive answer with fewer
+# means a hole in the archive, not a day without news, and is never counted as one.
+ARCHIVE_MIN_PER_DAY = 5
+_gdelt_last = 0.0
+
+# GDELT stores headlines as separate tokens ("$70 , 000", "U . S ."); join them again.
+_GDELT_SPACING = [
+    (re.compile(r"(?<=\d) ([.,]) (?=\d)"), r"\1"),
+    (re.compile(r"\b([A-Z]) \. (?=[A-Z] \.)"), r"\1."),
+    (re.compile(r" ([.,:;!?%)\]])"), r"\1"),
+    (re.compile(r"([$(\[#]) (?=\w)"), r"\1"),
+    (re.compile(r" (['\u2019]) (?=(?:s|t|re|ve|ll|d|m)\b)", re.IGNORECASE), r"\1"),
+    (re.compile(r"(?<=\w) - (?=[a-z0-9])"), "-"),
+]
+
+
+def tidy_gdelt_title(title: str | None) -> str:
+    text = title or ""
+    for pattern, repl in _GDELT_SPACING:
+        text = pattern.sub(repl, text)
+    return " ".join(text.split())
+
+
+def fetch_gdelt(start: datetime, end: datetime) -> list[dict]:
+    """Headlines GDELT first saw in [start, end]. `published_at` is that first-seen
+    time, which is never earlier than publication, so it cannot leak the future."""
+    global _gdelt_last
+    time.sleep(max(0.0, GDELT_MIN_INTERVAL - (time.monotonic() - _gdelt_last)))
+    names = " OR ".join(ASSET_REGISTRY[s].name.lower() for s in settings.assets)
+    sites = " OR ".join(f"domainis:{d}" for d in settings.gdelt_domains)
+    try:
+        with provider_call("gdelt"):
+            data = http.get(
+                GDELT_URL,
+                params={"query": f"({names}) sourcelang:english ({sites})", "mode": "artlist", "format": "json",
+                        "maxrecords": str(GDELT_MAX), "sort": "dateasc",
+                        "startdatetime": start.strftime("%Y%m%d%H%M%S"), "enddatetime": end.strftime("%Y%m%d%H%M%S")},
+                retries=0, timeout=60,
+            )
+    finally:
+        _gdelt_last = time.monotonic()
+    if not isinstance(data, dict):
+        raise http.ProviderError("GDELT returned an unexpected response")
+    return [
+        {
+            "source": "gdelt",
+            "source_domain": a.get("domain"),
+            "source_type": "news",
+            "external_id": a.get("url"),
+            "published_at": datetime.strptime(a["seendate"], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc),
+            "title": tidy_gdelt_title(a.get("title")),
+            "url": a.get("url"),
+        }
+        for a in data.get("articles", []) if a.get("seendate") and a.get("title")
+    ]
+
+
+def utc_now_minus(**delta) -> str:
+    return (datetime.now(timezone.utc) - timedelta(**delta)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def uncovered_days(today: date | None = None) -> list[date]:
+    """Completed UTC days after the historical dataset that still have to be
+    asked for. Recent days with a thin answer are asked again after a day."""
+    today = today or datetime.now(timezone.utc).date()
+    with get_conn() as conn:
+        last = conn.execute("SELECT MAX(published_date) AS d FROM text_records WHERE source='cryptopanic_sample'").fetchone()["d"]
+        again = (utc_now_minus(days=30)[:10], ARCHIVE_MIN_PER_DAY, utc_now_minus(days=1))
+        done = {r["date"] for r in conn.execute(
+            "SELECT date FROM text_coverage WHERE source='gdelt' AND NOT (date >= ? AND n_fetched < ? AND collected_at < ?)", again).fetchall()}
+    first = date.fromisoformat(last) + timedelta(days=1) if last else today - timedelta(days=30)
+    days = (first + timedelta(days=i) for i in range((today - first).days))
+    return [d for d in days if d.isoformat() not in done]
+
+
+def fill_news_gaps(max_requests: int = 6, window_days: int = 45) -> dict:
+    """Searches the archive for days that were never collected, newest first.
+    Stops at the request budget, refused requests included; the rest is picked
+    up by the next run. Raises only when no request at all succeeded."""
+    stats = {"seen": 0, "inserted": 0, "requests": 0, "refused": 0, "days_covered": 0, "truncated_days": []}
+    days = uncovered_days()
+    windows: list[tuple[datetime, datetime]] = []
+    while days:
+        chunk = [days.pop()]
+        while days and len(chunk) < window_days and (chunk[-1] - days[-1]).days == 1:
+            chunk.append(days.pop())
+        windows.append((_midnight(chunk[-1]), _midnight(chunk[0] + timedelta(days=1)) - timedelta(seconds=1)))
+    windows.reverse()  # newest is taken first by pop()
+    error = None
+    while windows and stats["requests"] < max_requests:
+        start, end = windows.pop()
+        stats["requests"] += 1
+        try:
+            records = fetch_gdelt(start, end)
+        except http.ProviderError as exc:
+            error = exc
+            stats["refused"] += 1
+            windows.append((start, end))
+            if stats["requests"] < max_requests:
+                time.sleep(GDELT_RETRY_WAIT)
+            continue
+        if len(records) >= GDELT_MAX:  # cut off by the API limit: keep the complete days, continue from there
+            last = _midnight(records[-1]["published_at"].date())
+            if last > start:
+                windows.append((last, end))
+                end = last - timedelta(seconds=1)
+                records = [r for r in records if r["published_at"] <= end]
+            else:  # a single day over the limit
+                stats["truncated_days"].append(start.strftime("%Y-%m-%d"))
+                if end - start >= timedelta(days=1):
+                    windows.append((start + timedelta(days=1), end))
+                    end = start + timedelta(days=1) - timedelta(seconds=1)
+        n_days = (end - start).days + 1
+        got = ingest_records(records)
+        stats["seen"] += got["seen"]
+        stats["inserted"] += got["inserted"]
+        stats["days_covered"] += n_days
+        per_day = {(start + timedelta(days=i)).strftime("%Y-%m-%d"): 0 for i in range(n_days)}
+        for r in records:
+            key = r["published_at"].strftime("%Y-%m-%d")
+            per_day[key] = per_day.get(key, 0) + 1
+        with get_conn() as conn:
+            conn.executemany("INSERT OR REPLACE INTO text_coverage(date, source, n_fetched, collected_at) VALUES (?,'gdelt',?,?)",
+                             [(d, n, utc_now()) for d, n in per_day.items()])
+        log.info("gdelt %s..%s: %d headlines, %d new", start.date(), end.date(), len(records), got["inserted"])
+    if error and stats["refused"] == stats["requests"]:
+        raise error
+    stats["days_left"] = len(uncovered_days())
+    return stats
+
+
+def _midnight(d: date) -> datetime:
+    return datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
+
+
 def fetch_cryptopanic_api() -> list[dict]:
     if not settings.cryptopanic_api_key:
         raise http.ProviderError("CRYPTOPANIC_API_KEY is not set")
@@ -289,7 +449,11 @@ def refresh_live_text() -> dict[str, dict]:
     jobs: list[tuple[str, callable]] = []
     for name in settings.news_sources:
         if name == "rss":
-            jobs.extend((f"rss:{urlparse(u).netloc.removeprefix('www.')}", (lambda u=u: fetch_rss(u))) for u in settings.rss_feeds)
+            for u in settings.rss_feeds:
+                label = f"rss:{urlparse(u).netloc.removeprefix('www.')}"
+                if any(label == used for used, _ in jobs):  # a site's second feed gets its own entry
+                    label += urlparse(u).path
+                jobs.append((label, lambda u=u: fetch_rss(u)))
         elif name == "cryptopanic_api":
             jobs.append(("cryptopanic_api", fetch_cryptopanic_api))
         elif name == "reddit":
@@ -306,6 +470,15 @@ def refresh_live_text() -> dict[str, dict]:
         except Exception as exc:  # noqa: BLE001
             report[label] = {"ok": False, "error": str(exc)}
             log.warning("text source %s failed: %s", label, exc)
+    if "gdelt" in settings.news_sources:
+        try:
+            with IngestionLog("text", "gdelt") as entry:
+                stats = fill_news_gaps()
+                entry.n_fetched, entry.n_inserted, entry.message = stats["seen"], stats["inserted"], _summary(stats)
+            report["gdelt"] = {"ok": True, **stats}
+        except Exception as exc:  # noqa: BLE001
+            report["gdelt"] = {"ok": False, "error": str(exc)}
+            log.warning("text source gdelt failed: %s", exc)
     return report
 
 

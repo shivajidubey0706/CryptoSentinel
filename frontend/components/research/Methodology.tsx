@@ -41,8 +41,8 @@ export function Methodology() {
         <Panel title="1 · Data and the daily convention">
           <div className="prose-research">
             <ul className="!mt-0">
-              <li><strong>Prices:</strong> Coin Metrics community data (daily reference close, reported spot volume, market cap) for BTC and ETH, 2020 – 2 Dec 2025. Live mode extends this with CoinGecko (no key needed) or Binance public klines (OHLCV).</li>
-              <li><strong>Text:</strong> the CryptoPanic news dataset (CC0): headlines from about 200 crypto news sites plus some X/Twitter and Reddit posts, each tagged with the coins it concerns. Live mode adds RSS feeds and, with keys, the CryptoPanic API and Reddit.</li>
+              <li><strong>Prices:</strong> daily Binance candles for BTC, ETH and SOL (USDT pairs), with Coinbase as the fallback and CoinGecko as a last resort. The whole study period uses this one source, so prices and volumes are comparable over time.</li>
+              <li><strong>Text:</strong> the CryptoPanic news dataset (CC0): headlines from about 200 crypto news sites plus some X/Twitter and Reddit posts, each tagged with the coins it concerns, up to 2 Dec 2025. Newer headlines come from publisher RSS feeds and the GDELT news archive, and belong to a coin only if the headline names it. CryptoPanic and Reddit can be added with API keys.</li>
               <li><strong>Day boundary:</strong> all timestamps are UTC. Day <em>d</em> runs from 00:00 to 24:00 UTC; the close of <em>d</em> is the price at the end of that window, and texts published inside it belong to day <em>d</em>. A forecast for days d+1…d+h is made at the close of <em>d</em>, so every text it uses was already published.</li>
             </ul>
           </div>
@@ -137,7 +137,7 @@ export function Methodology() {
                 <li>Study window starts {fmtDate(cfg.study_start)}; the first {cfg.min_train_days} days are training-only.</li>
                 <li>Expanding window, refit every {cfg.refit_every} days. For a block starting at day s, training rows satisfy t + h ≤ s (an embargo so overlapping 3-day targets cannot leak).</li>
                 <li>Missing-value imputation (training medians plus missing flags) and scaling are fitted inside each refit on its training rows only.</li>
-                <li>Predictions up to {fmtDate(cfg.validation_end)} form the <strong>validation</strong> period, used once to pick the primary model (lowest RMSE). Later predictions form the <strong>test</strong> period and are only reported.</li>
+                <li>Predictions up to {fmtDate(cfg.validation_end)} form the <strong>validation</strong> period, used once to pick the primary model: the best baseline, unless a trained model is significantly more accurate. Rows whose target reaches past that date are dropped. Later predictions form the <strong>test</strong> period and are only reported.</li>
                 <li>Candidates: {cfg.candidates.map(c => MODEL_LABELS[c]).join(' · ')}. Seed {cfg.seed}.</li>
                 <li>Regimes: a day is high-volatility when its 30-day volatility is above the median of all earlier days (no look-ahead).</li>
               </ul>
@@ -148,7 +148,7 @@ export function Methodology() {
 
       <SectionTitle id="ablation" kicker="Results" title="5 · What the data says" />
       <div className="seg" role="group" aria-label="Asset">
-        {['BTC', 'ETH'].map(s => <button key={s} type="button" aria-pressed={symbol === s} onClick={() => setSymbol(s)}>{s}</button>)}
+        {['BTC', 'ETH', 'SOL'].map(s => <button key={s} type="button" aria-pressed={symbol === s} onClick={() => setSymbol(s)}>{s}</button>)}
       </div>
       {(p1.error || p3.error) ? <ErrorBox error={(p1.error || p3.error)!} onRetry={() => { p1.mutate(); p3.mutate(); }} /> : !p1.data || !p3.data ? <Loading height={300} /> : (
         <Results p1={p1.data} p3={p3.data} />
@@ -157,10 +157,10 @@ export function Methodology() {
       <Panel title="6 · Limitations">
         <div className="prose-research">
           <ul className="!mt-0">
-            <li><strong>Text coverage:</strong> the sample is mostly English news headlines; social posts tagged to BTC/ETH are few, so &ldquo;social&rdquo; sentiment is thin. Headlines are not full articles.</li>
+            <li><strong>Text coverage:</strong> the texts are mostly English news headlines; social posts tagged to BTC/ETH are few, so &ldquo;social&rdquo; sentiment is thin. Headlines are not full articles.</li>
             <li><strong>Engine quality:</strong> lexicon and small supervised models only reach moderate agreement with human votes (ROC-AUC around 0.6–0.7). Votes themselves are noisy and skew positive.</li>
             <li><strong>Sample size:</strong> about three years of daily out-of-sample predictions per asset. Small real effects can be invisible, and p-values across many comparisons should be read with care.</li>
-            <li><strong>Selection bias in sources:</strong> CryptoPanic&apos;s source list and tagging decide which texts exist here. Live RSS history only starts when you start collecting.</li>
+            <li><strong>Selection bias in sources:</strong> CryptoPanic&apos;s source list and tagging decide which texts exist here. Since 3 Dec 2025 the sources and the coin tagging differ from before, so the number and tone of headlines per day are not strictly comparable across that date. SOL is under-covered before it, because that dataset was collected for BTC and ETH.</li>
             <li><strong>Granger ≠ causation:</strong> the tests show incremental predictive information, not that mood moves prices (or the other way round).</li>
             <li><strong>Not a trading system:</strong> there are no transaction costs, slippage, position sizing or risk controls. A small statistical edge, if any, would not imply a profitable strategy.</li>
           </ul>
@@ -260,7 +260,7 @@ function Interpretation({ p1, p3 }: { p1: PerformanceResponse; p3: PerformanceRe
   for (const p of [p1, p3]) {
     const sel = p.evaluation.selected_model;
     const baseline = sel === 'zero' || sel === 'hist_mean';
-    lines.push(`${p.horizon}-day horizon: the lowest validation error came from the ${MODEL_LABELS[sel].toLowerCase()}${baseline ? ', so no model, with or without sentiment, beat a naive forecast' : ''}.`);
+    lines.push(`${p.horizon}-day horizon: the selected model is the ${MODEL_LABELS[sel].toLowerCase()}${baseline ? ', because no trained model, with or without sentiment, beat it significantly on validation data' : ''}.`);
     const sig = (['validation', 'test'] as const).flatMap(seg => ['ridge_sentiment_vs_ridge_market', 'gbr_sentiment_vs_gbr_market'].map(k => ({ seg, k, r: p.evaluation.ablation[seg]?.[k] })))
       .filter(x => x.r?.p_value != null && x.r.p_value < 0.05);
     lines.push(sig.length === 0

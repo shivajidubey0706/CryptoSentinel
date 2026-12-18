@@ -6,7 +6,10 @@ Jobs (each is idempotent and safe to retry; each writes a job_runs row)
 - daily_refresh   new completed candles → predictions with the active models
                   → realised returns               once per UTC day after DAILY_REFRESH_UTC;
                   an incomplete run is retried every RETRY_SECONDS until it succeeds
-- weekly train    retrain + re-evaluate price models on WEEKLY_TRAIN_WEEKDAY
+- research        news → sentiment → 1/3-day forecasts; part of daily_refresh and
+                  repeated whenever the last news is older than NEWS_TTL_SECONDS
+- weekly train    retrain + re-evaluate price models and the sentiment study
+                  on WEEKLY_TRAIN_WEEKDAY
 
 How it runs
 - Locally / on a always-on server: SCHEDULER_ENABLED=true starts a daemon
@@ -65,18 +68,18 @@ def daily_refresh(trigger: str = "cli") -> dict:
         status = report["candles"]["status"]
         if status == "ok" and any(v.startswith("error") for v in report["predictions"].values()):
             status = "partial"
-        if settings.data_mode == "live":  # the news study is optional and never blocks prices
+        if settings.data_mode == "live":  # recorded as its own job; a news problem never blocks prices
             try:
-                report["news"] = pipeline.run(["refresh-live", "score", "aggregate", "realize"], live=True).get("status")
+                report["research"] = pipeline.refresh(trigger=trigger)
             except RuntimeError as exc:
-                report["news"] = str(exc)
+                report["research"] = {"status": "error", "error": str(exc)}
         return report
     finally:
         set_state("last_daily_refresh", json.dumps({"at": utc_now(), "day": day, "status": status, "trigger": trigger}))
 
 
 def weekly_train(trigger: str = "cli") -> dict:
-    from app.services import price_models
+    from app.services import forecasting, pipeline, price_models
 
     try:
         report = price_models.train(trigger=trigger)
@@ -86,6 +89,11 @@ def weekly_train(trigger: str = "cli") -> dict:
     failed = any(v["status"] == "error" for v in report["models"].values())
     set_state("last_weekly_train", json.dumps({"at": utc_now(), "version": report["version"], "status": "partial" if failed else "ok"}))
     price_models.predict_all(trigger=trigger)
+    if settings.data_mode == "live" and forecasting.training_due():
+        try:
+            pipeline.retrain(trigger=trigger)
+        except RuntimeError:  # a refresh is running; the next weekly run trains
+            log.warning("research training skipped: the pipeline is busy")
     return {"version": report["version"], "models": {k: v["status"] for k, v in report["models"].items()}}
 
 
@@ -157,6 +165,7 @@ def _due_weekly(now: datetime) -> bool:
 # ── Catch-up ───────────────────────────────────────────────────────────────
 CATCH_UP_INTERVAL = 900  # at most one attempt per 15 min, however many pages are viewed
 _last_catch_up = -1e9
+_last_news = -1e9
 _catch_up_guard = threading.Lock()
 
 
@@ -167,10 +176,11 @@ def lease_held_elsewhere() -> bool:
 
 
 def catch_up_in_background() -> bool:
-    """Starts a daily refresh if the newest candle that should exist is missing
-    and nobody else is responsible for fetching it. Never blocks the caller."""
+    """Starts a daily refresh if the newest candle that should exist is missing,
+    or a news refresh if the last one is too old, and nobody else is
+    responsible for it. Never blocks the caller."""
     global _last_catch_up
-    from app.services import market_store
+    from app.services import market_store, pipeline
     from app.services.jobs import job_lock
 
     if not settings.auto_catch_up or settings.scheduler_enabled:
@@ -178,7 +188,8 @@ def catch_up_in_background() -> bool:
     with _catch_up_guard:
         if time.monotonic() - _last_catch_up < CATCH_UP_INTERVAL:
             return False
-        if not market_store.coins_behind() or lease_held_elsewhere():
+        behind = bool(market_store.coins_behind())
+        if not (behind or pipeline.news_due()) or lease_held_elsewhere():
             return False
         lock = job_lock("api:daily_refresh")  # shared with the HTTP job: never two refreshes at once
         if not lock.acquire(blocking=False):
@@ -187,7 +198,7 @@ def catch_up_in_background() -> bool:
 
     def run():
         try:
-            daily_refresh(trigger="catch-up")
+            daily_refresh(trigger="catch-up") if behind else pipeline.refresh(trigger="catch-up")
         except Exception:  # noqa: BLE001 — recorded in job_runs; retried after CATCH_UP_INTERVAL
             log.exception("catch-up refresh failed")
         finally:
@@ -199,9 +210,10 @@ def catch_up_in_background() -> bool:
 
 def tick(now: datetime | None = None) -> list[str]:
     """One scheduler pass. Returns the jobs it ran (used by tests)."""
-    from app.services import market_store
+    from app.services import market_store, pipeline
 
     now = now or datetime.now(timezone.utc)
+    global _last_news
     ran = []
     if not _acquire_lease():
         return ran
@@ -218,6 +230,11 @@ def tick(now: datetime | None = None) -> list[str]:
         with _keep_lease():
             daily_refresh(trigger="scheduler")
         ran.append("daily_refresh")
+    elif pipeline.news_due() and time.monotonic() - _last_news >= RETRY_SECONDS:
+        _last_news = time.monotonic()
+        with _keep_lease():
+            pipeline.refresh(trigger="scheduler")
+        ran.append("research_refresh")
     if _due_weekly(now):  # independent of the daily run, so a restart between the two can't skip a week
         with _keep_lease():
             weekly_train(trigger="scheduler")

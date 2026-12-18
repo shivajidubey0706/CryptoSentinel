@@ -19,6 +19,7 @@ import { PROVIDER_NAMES } from '@/lib/market';
 const JOB_LABELS: Record<string, string> = {
   quotes: 'Exchange tickers', snapshots: 'CoinGecko market snapshot', daily_refresh: 'Daily refresh (candles → predictions)',
   backfill: 'Historical backfill', train_price_models: 'Price-model training', predict: 'Predictions',
+  research_refresh: 'Research: news, sentiment, forecasts', research_candles: 'Research: candles', research_train: 'Research: model training',
 };
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 type Tone = 'live' | 'warn' | 'down' | 'observed' | 'model';

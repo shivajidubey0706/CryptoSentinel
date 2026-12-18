@@ -12,18 +12,18 @@
 | Daily workflow | 15 scheduled runs, **15 failures**, all at "Wake the API" with curl exit code 3 (malformed URL): the secret `API_BASE_URL` is empty or missing. |
 | Sitemap | Pointed to `http://localhost:3000` (`NEXT_PUBLIC_SITE_URL` not set). |
 
-The branch `cryptosentinel-production-fixes` fixes what code can fix. It has **not** been deployed, so the live site still shows the old behaviour until you merge it and complete the steps below.
+The branch `research-live-data` contains all fixes (it includes `cryptosentinel-production-fixes`). It has **not** been deployed, so the live site still shows the old behaviour until you merge it and complete the steps below.
 
 ### What you need to do
 
 1. **Merge** the pull request. Vercel and Render redeploy from `main` if auto-deploy is on; otherwise use *Redeploy* (Vercel) and *Manual Deploy → Deploy latest commit* (Render).
 2. **GitHub** → Settings → Secrets and variables → Actions: add `API_BASE_URL` (the Render address, `https://….onrender.com`, not the Vercel one) and `JOB_TOKEN` (the same value as on Render).
 3. GitHub → Actions → *Daily market refresh* → **Run workflow**. It must end green; it now fails unless the backend confirms current data.
-4. **Render** → Environment: add `COINGECKO_API_KEY` (free Demo key from coingecko.com). Check `JOB_TOKEN`, `PROXY_SHARED_SECRET`, `COOKIE_SECURE=true` and `PUBLIC_SITE_URL`.
+4. **Render** → Environment: add `COINGECKO_API_KEY` (free Demo key from coingecko.com). Check `JOB_TOKEN`, `PROXY_SHARED_SECRET`, `COOKIE_SECURE=true` and `PUBLIC_SITE_URL`. If `DATA_MODE` is set to `sample`, change it to `live` or delete it, and delete `NEWS_SOURCES` if it is only `rss`. News needs no key. Optional: `CRYPTOPANIC_API_KEY` (from cryptopanic.com/developers/api) together with `NEWS_SOURCES=rss,gdelt,cryptopanic_api`.
 5. **Vercel** → Environment variables: `BACKEND_URL`, `PROXY_SHARED_SECRET` (same as Render) and `NEXT_PUBLIC_SITE_URL=https://crypto-sentinel-six.vercel.app`. Redeploy after changing them.
 6. **Decide on storage** (section 2a). Until then, treat accounts on the live site as temporary.
 
-Verify: `/status` shows *Daily candles: Up to date* and *36 of 36 forecasts use the newest completed candle*.
+Verify: `/status` shows *Daily candles: Up to date* and *36 of 36 forecasts use the newest completed candle*, and `/research` shows LIVE next to daily closes, news headlines and forecasts.
 
 ## 1. Architecture in production
 
@@ -109,6 +109,8 @@ Required production environment (`backend/.env.example` documents everything):
 | `PROXY_SHARED_SECRET` | Random string, same as the frontend's |
 | `SCHEDULER_ENABLED` | `true` on an always-on host; otherwise `false` + cron (section 5) |
 | `AUTO_CATCH_UP` | `true` (default): restore the seed bundle and run an overdue refresh at start-up or on a page view |
+| `DATA_MODE` | `live` (default) or `sample` (no fetching for the sentiment study) |
+| `NEWS_SOURCES` | `rss,gdelt` (default, no keys). Add `cryptopanic_api` or `reddit` with their keys |
 | `COINGECKO_API_KEY` | Free Demo key. Needed in practice on shared hosts, where anonymous calls get HTTP 429 |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Needed for password-reset e-mails. Without them the reset form accepts requests but cannot send mail. |
 | `DEV_LOG_RESET_LINKS` | Must stay `false` |
@@ -135,7 +137,7 @@ Any Node host: `npm ci && npm run build && npm start` (port 3000). Security head
 | Where | How |
 | --- | --- |
 | Always-on server / container | `SCHEDULER_ENABLED=true`: tickers every 60 s, CoinGecko snapshot every 5 min, daily refresh after 00:15 UTC, retraining on Sundays. A lease row prevents two processes running jobs at once. Alternatively run `python scripts/pipeline.py scheduler` as a separate worker. |
-| Sleeping host (Render free) | Keep the scheduler off. `.github/workflows/daily-refresh.yml` wakes the backend, starts the refresh and waits until `/api/v1/data-status` confirms that every coin has its newest candle and forecast. `.github/workflows/weekly-train.yml` retrains on a GitHub runner and proposes the new bundle as a pull request, because a small instance cannot train. |
+| Sleeping host (Render free) | Keep the scheduler off. `.github/workflows/daily-refresh.yml` wakes the backend, starts the refresh and waits until `/api/v1/data-status` confirms that every coin has its newest candle and forecast, then until `/api/v1/research/status` confirms news collected in this run and current research forecasts. `.github/workflows/weekly-train.yml` retrains the price models and the sentiment study on a GitHub runner and proposes the new bundle as a pull request, because a small instance cannot train. |
 | Linux cron (local or VPS) | `20 0 * * * cd /srv/cryptosentinel/backend && .venv/bin/python scripts/pipeline.py daily-refresh >> logs/daily.log 2>&1` and `0 3 * * 0 … train-price-models` |
 | Windows Task Scheduler (local) | `schtasks /Create /SC DAILY /ST 05:50 /TN "CryptoSentinel daily refresh" /TR "C:\Users\<you>\Desktop\CryptoSentinel\backend\.venv\Scripts\python.exe C:\Users\<you>\Desktop\CryptoSentinel\backend\scripts\pipeline.py daily-refresh"` (pick a local time after 00:15 UTC; 05:50 IST = 00:20 UTC). |
 

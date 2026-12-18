@@ -108,7 +108,8 @@ function SiteFooter() {
             Data: exchange candles and tickers from Binance (fallback: Coinbase); market cap, supply and aggregated volume from{' '}
             <a className="underline hover:text-[color:var(--fg)]" href="https://www.coingecko.com" target="_blank" rel="noreferrer">CoinGecko</a>.
             Sentiment study: <a className="underline hover:text-[color:var(--fg)]" href="https://coinmetrics.io/community-network-data/" target="_blank" rel="noreferrer">Coin Metrics</a> (CC BY-NC 4.0) and the{' '}
-            <a className="underline hover:text-[color:var(--fg)]" href="https://github.com/soheilrahsaz/cryptoNewsDataset" target="_blank" rel="noreferrer">CryptoPanic news dataset</a> (CC0).
+            <a className="underline hover:text-[color:var(--fg)]" href="https://github.com/soheilrahsaz/cryptoNewsDataset" target="_blank" rel="noreferrer">CryptoPanic news dataset</a> (CC0), publisher RSS feeds and the{' '}
+            <a className="underline hover:text-[color:var(--fg)]" href="https://www.gdeltproject.org/" target="_blank" rel="noreferrer">GDELT Project</a>.
           </p>
         </div>
         <nav aria-label="Footer" className="flex flex-wrap gap-x-5 gap-y-2">

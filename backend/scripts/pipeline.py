@@ -5,7 +5,8 @@ Examples (run from the backend/ folder):
     python scripts/pipeline.py all --live          # also fetch live prices + news
     python scripts/pipeline.py init-db
     python scripts/pipeline.py load-sample
-    python scripts/pipeline.py refresh-live
+    python scripts/pipeline.py refresh-live        # new prices, news, scores and 1/3-day forecasts
+    python scripts/pipeline.py backfill-news       # fill days without news from the GDELT archive (slow: rate limited)
     python scripts/pipeline.py train --engine vader
     python scripts/pipeline.py import-text my_headlines.csv
     python scripts/pipeline.py import-prices my_prices.csv
@@ -39,7 +40,7 @@ from app.services import market_data, news_ingestion, pipeline  # noqa: E402
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="CryptoSentinel research pipeline")
-    parser.add_argument("command", choices=["all", "init-db", "load-sample", "refresh-live", "score", "train",
+    parser.add_argument("command", choices=["all", "init-db", "load-sample", "refresh-live", "backfill-news", "score", "train",
                                             "import-text", "import-prices", "status",
                                             "backfill", "refresh-quotes", "daily-refresh", "train-price-models",
                                             "predict", "scheduler", "data-status", "export-seed", "restore-seed"])
@@ -64,6 +65,10 @@ def main() -> int:
         init_db(); print(f"database ready at {database_path()}"); return 0
     if args.command == "status":
         print(json.dumps(pipeline.status(), indent=2)); return 0
+    if args.command == "backfill-news":
+        init_db()
+        report = news_ingestion.fill_news_gaps(max_requests=600)
+        print(json.dumps(report, indent=2)); return 0 if not report["days_left"] else 1
     if args.command == "import-text":
         init_db(); print(json.dumps(news_ingestion.import_text_csv(args.path), indent=2)); return 0
     if args.command == "import-prices":
@@ -75,7 +80,7 @@ def main() -> int:
     steps = {
         "all": list(pipeline.STEPS),
         "load-sample": ["load-sample"],
-        "refresh-live": ["refresh-live", "score", "aggregate", "realize"],
+        "refresh-live": list(pipeline.REFRESH_STEPS),
         "score": ["train-text-model", "evaluate-engines", "score", "aggregate"],
         "train": ["score", "aggregate", "train", "realize"],
     }[args.command]

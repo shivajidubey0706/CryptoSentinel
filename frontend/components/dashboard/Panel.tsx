@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 import { Button, EmptyState, Skeleton, cn } from '@/components/ui';
-import type { ApiError } from '@/lib/api';
+import type { ApiError, DataStatus } from '@/lib/api';
 
 export function Panel({
   title,
@@ -62,6 +62,14 @@ export function ErrorBox({ error, onRetry }: { error: ApiError | Error; onRetry?
 
 export function Empty({ title, description }: { title: string; description?: ReactNode }) {
   return <EmptyState title={title} description={description} className="py-8" />;
+}
+
+const STATUS_TONE: Record<DataStatus, 'live' | 'observed' | 'warn' | 'sample' | 'down'> = {
+  live: 'live', cached: 'observed', stale: 'warn', historical: 'sample', unavailable: 'down',
+};
+
+export function StatusTag({ status }: { status: DataStatus }) {
+  return <Tag tone={STATUS_TONE[status]}>{status}</Tag>;
 }
 
 export function Tag({ tone, children }: { tone: 'observed' | 'model' | 'sample' | 'live' | 'warn' | 'down'; children: ReactNode }) {

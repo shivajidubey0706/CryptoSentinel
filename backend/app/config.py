@@ -35,22 +35,22 @@ class Asset:
     coingecko_id: str
     binance_symbol: str
     # Whole-word patterns used to tag text that arrives without coin tags
-    # (RSS headlines, Reddit posts). Kept deliberately narrow: "sol" alone is
-    # too common a word, so Solana needs the full name or the $SOL cashtag.
+    # (RSS headlines, Reddit posts). Kept deliberately narrow: "sol" is too
+    # common a word, so Solana needs its name, $SOL or the upper-case ticker.
     keywords: tuple[str, ...] = field(default_factory=tuple)
 
 
 ASSET_REGISTRY: dict[str, Asset] = {
     "BTC": Asset("BTC", "Bitcoin", "bitcoin", "BTCUSDT", ("bitcoin", "btc", r"\$btc", "satoshi", "sats")),
     "ETH": Asset("ETH", "Ethereum", "ethereum", "ETHUSDT", ("ethereum", "eth", r"\$eth", "ether", "vitalik")),
-    "SOL": Asset("SOL", "Solana", "solana", "SOLUSDT", ("solana", r"\$sol")),
+    "SOL": Asset("SOL", "Solana", "solana", "SOLUSDT", ("solana", r"\$sol", "(?-i:SOL)")),
 }
 
 
 @dataclass(frozen=True)
 class Settings:
     database_path: Path
-    data_mode: str  # "sample" (bundled historical data only) or "live" (fetch from APIs too)
+    data_mode: str  # "live" (default: keep the study current) or "sample" (offline: stored data only)
     assets: tuple[str, ...]
     market_providers: tuple[str, ...]
     news_sources: tuple[str, ...]
@@ -61,6 +61,8 @@ class Settings:
     reddit_client_secret: str
     reddit_subreddits: tuple[str, ...]
     rss_feeds: tuple[str, ...]
+    gdelt_domains: tuple[str, ...]        # news sites searched in the GDELT archive
+    news_ttl_seconds: int                 # collect news again when the last success is older than this
     http_timeout: float
     http_retries: int
     cors_origins: tuple[str, ...]
@@ -127,10 +129,10 @@ def load_settings() -> Settings:
     default_db = BACKEND_DIR / "data" / "cryptosentinel.db"
     return Settings(
         database_path=_resolve(_env("DATABASE_PATH", str(default_db))),
-        data_mode=_env("DATA_MODE", "sample").lower(),
+        data_mode=_env("DATA_MODE", "live").lower(),
         assets=tuple(s.upper() for s in _env_list("ASSETS", "BTC,ETH,SOL") if s.upper() in ASSET_REGISTRY),
         market_providers=tuple(_env_list("MARKET_PROVIDERS", "coingecko,binance")),
-        news_sources=tuple(_env_list("NEWS_SOURCES", "rss")),
+        news_sources=tuple(_env_list("NEWS_SOURCES", "rss,gdelt")),
         sentiment_engine=_env("SENTIMENT_ENGINE", "auto").lower(),
         coingecko_api_key=_env("COINGECKO_API_KEY", ""),
         cryptopanic_api_key=_env("CRYPTOPANIC_API_KEY", ""),
@@ -143,9 +145,18 @@ def load_settings() -> Settings:
                 "https://www.coindesk.com/arc/outboundfeeds/rss/,"
                 "https://cointelegraph.com/rss,"
                 "https://decrypt.co/feed,"
-                "https://bitcoinmagazine.com/.rss/full/",
+                "https://bitcoinmagazine.com/.rss/full/,"
+                "https://www.theblock.co/rss.xml,"
+                "https://cryptoslate.com/feed/,"
+                "https://www.newsbtc.com/feed/,"
+                "https://bitcoinist.com/feed/,"
+                "https://u.today/rss,"
+                "https://crypto.news/feed/,"
+                "https://cointelegraph.com/rss/tag/solana",
             )
         ),
+        gdelt_domains=tuple(_env_list("GDELT_DOMAINS", "cointelegraph.com,coindesk.com,newsbtc.com,decrypt.co,u.today,bitcoinist.com")),
+        news_ttl_seconds=int(_env("NEWS_TTL_SECONDS", "10800")),
         http_timeout=float(_env("HTTP_TIMEOUT_SECONDS", "15")),
         http_retries=int(_env("HTTP_RETRIES", "3")),
         cors_origins=tuple(_env_list("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")),

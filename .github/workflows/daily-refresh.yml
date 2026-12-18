@@ -1,7 +1,8 @@
 # Daily refresh of the deployed backend: new completed candles -> market
-# snapshot -> realised outcomes -> new predictions. Runs even when nobody
-# visits the site. The job passes only when the backend confirms that every
-# coin has its newest candle; a started-but-failed refresh fails the workflow.
+# snapshot -> realised outcomes -> new predictions -> crypto news -> sentiment
+# -> 1/3-day research forecasts. Runs even when nobody visits the site. The job
+# passes only when the backend confirms new candles, news collected during this
+# run and current forecasts; a started-but-failed refresh fails the workflow.
 #
 # Repository secrets (Settings -> Secrets and variables -> Actions):
 #   API_BASE_URL  the BACKEND address, e.g. https://your-service.onrender.com
@@ -24,7 +25,7 @@ concurrency:
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       API_BASE_URL: ${{ secrets.API_BASE_URL }}
       JOB_TOKEN: ${{ secrets.JOB_TOKEN }}
@@ -41,6 +42,7 @@ jobs:
         run: curl -fsS --retry 8 --retry-delay 15 --retry-all-errors --max-time 90 "$API/health"
       - name: Start the refresh job
         run: |
+          echo "STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
           code=$(curl -sS --retry 3 --retry-delay 10 --max-time 90 -o body.txt -w '%{http_code}' -X POST -H "X-Job-Token: $JOB_TOKEN" "$API/api/v1/jobs/market-refresh")
           cat body.txt; echo
           case "$code" in
@@ -63,4 +65,20 @@ jobs:
           done
           echo "::error::The refresh did not complete. Last job results:"
           jq '.recent_runs[:5]' status.json || true
+          exit 1
+      - name: Wait until news, sentiment and research forecasts are current
+        run: |
+          for i in $(seq 1 40); do
+            curl -sS --max-time 60 "$API/api/v1/research/status" -o research.json || { sleep 15; continue; }
+            if [ "$(jq -r '.collecting' research.json)" = "false" ]; then
+              echo "::error::News collection is off. Remove DATA_MODE=sample from the backend environment."; exit 1
+            fi
+            jq -c '{news: .news_last_success_at, assets: (.assets | map_values({prices: .prices.status, news: .news.status, forecast: .forecast.status}))}' research.json || true
+            if jq -e --arg t "$STARTED" '((.news_last_success_at // "") >= $t) and ([.assets[] | .prices.status == "live" and .forecast.status == "live"] | all)' research.json > /dev/null; then
+              echo "News was collected in this run and all research forecasts are current."; exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::The research update did not complete. Sources:"
+          jq '.news_sources' research.json || true
           exit 1

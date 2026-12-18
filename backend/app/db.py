@@ -369,6 +369,18 @@ MIGRATIONS: list[str] = [
     ALTER TABLE provider_status ADD COLUMN last_probe_ms INTEGER;
     ALTER TABLE provider_status ADD COLUMN last_probe_error TEXT;
     """,
+    # 4: which UTC days a news archive was asked for, and how many headlines of
+    #    any topic it had. Few or none means a hole in the archive, not "no news".
+    """
+    CREATE TABLE IF NOT EXISTS text_coverage (
+        date TEXT NOT NULL,
+        source TEXT NOT NULL,
+        n_fetched INTEGER NOT NULL,
+        collected_at TEXT NOT NULL,
+        PRIMARY KEY (date, source)
+    );
+    CREATE INDEX IF NOT EXISTS ix_text_url ON text_records(url);
+    """,
 ]
 
 

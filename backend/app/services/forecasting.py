@@ -13,8 +13,12 @@ Design
   inside each pipeline on the training rows of that refit only.
 - Out-of-sample predictions before VALIDATION_END form the validation segment
   (used to pick the model); later ones form the test segment (reported only).
-- The model with the lowest validation RMSE becomes the primary model, even
-  if that is a baseline.
+  Validation rows whose target reaches past VALIDATION_END are dropped.
+- The best baseline is the primary model unless a trained model beats it
+  significantly on validation (the same rule as the price models).
+- Between trainings, `forecast_latest` applies the selected models to each new
+  day. They are refitted on the training window of the evaluated run, which
+  reproduces them exactly (fixed seed) without storing model files.
 """
 
 from __future__ import annotations
@@ -24,7 +28,7 @@ import json
 import logging
 import threading
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
@@ -38,10 +42,12 @@ from app.config import HORIZONS, settings
 from app.db import get_conn, utc_now
 from app.services.evaluation import diebold_mariano, forecast_metrics, granger_hac, volatility_regime
 from app.services.features import FEATURE_SETS, MARKET_FEATURES, SENTIMENT_FEATURES, build_dataset
+from app.services.price_models import SELECTION_ALPHA, select
 
 log = logging.getLogger("cryptosentinel.forecasting")
 
-CODE_VERSION = "1.0.0"
+CODE_VERSION = "1.1.0"
+RETRAIN_AFTER_DAYS = 7
 REQUIRED_MARKET = ["ret_1", "ret_lag2", "mom_20", "vol_30"]  # rows lacking these are still warming up
 _train_lock = threading.Lock()
 
@@ -126,7 +132,9 @@ def walk_forward(data: pd.DataFrame, horizon: int, seed: int) -> pd.DataFrame:
     out = pd.DataFrame(rows)
     if out.empty:
         return out
-    out["segment"] = np.where(out["date"] <= pd.Timestamp(settings.validation_end), "validation", "test")
+    end = pd.Timestamp(settings.validation_end)
+    out["segment"] = np.where(out["date"] <= end, "validation", "test")
+    out = out[(out["date"] + timedelta(days=horizon) <= end) | (out["date"] > end)].copy()
     regime = volatility_regime(data["vol_30"])
     out["regime"] = out["date"].map(regime)
     return out
@@ -161,9 +169,17 @@ def summarise(bt: pd.DataFrame, horizon: int) -> dict:
                 if len(idx) >= 30:
                     r = diebold_mariano(pair.loc[idx, with_sent].to_numpy(), pair.loc[idx, without].to_numpy(), horizon)
                     summary["ablation"][seg][f"{with_sent}_vs_{without}:{regime_name}"] = r
-    val = {n: m["validation"]["rmse"] for n, m in summary["models"].items() if "validation" in m}
-    summary["selected_model"] = min(val, key=val.get) if val else "hist_mean"
-    summary["selection_rule"] = "lowest RMSE on the validation segment (walk-forward, out-of-sample)"
+    if "validation" in wide_err.index.get_level_values(0):
+        val = wide_err.loc["validation"].dropna()
+        summary["selected_model"], summary["selection"] = select({n: val[n].to_numpy() for n in val}, horizon)
+        ml = summary["selection"]["best_ml"]
+        if "test" in wide_err.index.get_level_values(0):
+            w = wide_err.loc["test"].dropna()
+            summary["best_ml_vs_zero_test"] = diebold_mariano(w[ml].to_numpy(), w["zero"].to_numpy(), horizon)
+    else:
+        summary["selected_model"] = "zero"
+    summary["selection_rule"] = ("best baseline on the validation segment, unless a trained model has a lower error there and the "
+                                 f"difference is significant (Diebold-Mariano, p < {SELECTION_ALPHA})")
     return summary
 
 
@@ -198,13 +214,16 @@ def _contributions(model, cols: list[str], row: pd.DataFrame) -> dict | None:
     return None
 
 
-def final_forecasts(data: pd.DataFrame, horizon: int, primary: str, bt: pd.DataFrame, seed: int) -> list[dict]:
+def final_forecasts(data: pd.DataFrame, horizon: int, primary: str, bt: pd.DataFrame, seed: int,
+                    trained_through: str | None = None) -> list[dict]:
     target = f"target_{horizon}"
     usable = data.dropna(subset=REQUIRED_MARKET + ["close"])
     if usable.empty:
         return []
     latest = usable.iloc[[-1]]
     train = usable.dropna(subset=[target])
+    if trained_through:  # only targets that were known when the run was trained
+        train = train[train.index + timedelta(days=horizon) <= pd.Timestamp(trained_through)]
     resid = bt[bt["model_name"] == primary].sort_values("date").tail(365)
     resid = (resid["y_true"] - resid["y_pred"]).to_numpy()
     out = []
@@ -316,6 +335,58 @@ def _run(engine: str, symbols: list[str]) -> dict:
         with get_conn() as conn:
             conn.execute("UPDATE model_runs SET status='failed', message=? WHERE run_id=?", (f"{type(exc).__name__}: {exc}"[:500], run_id))
         raise
+
+
+def latest_run() -> dict | None:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM model_runs WHERE status='completed' ORDER BY created_at DESC LIMIT 1").fetchone()
+    return dict(row) if row else None
+
+
+def training_due(now: datetime | None = None) -> bool:
+    """True when there is no run, its method is outdated, or it is a week old."""
+    run = latest_run()
+    if not run or json.loads(run["config_json"]).get("code_version") != CODE_VERSION:
+        return True
+    created = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
+    return (now or datetime.now(timezone.utc)) - created >= timedelta(days=RETRAIN_AFTER_DAYS)
+
+
+def forecast_latest(engine: str) -> dict[str, str]:
+    """Forecasts from the newest completed day with the latest evaluated run.
+    Idempotent: one forecast per run, asset, horizon, model and data day."""
+    run = latest_run()
+    if not run:
+        return {}
+    if run["engine"] != engine:
+        return {"all": f"skipped: the run was trained with {run['engine']}, texts are scored with {engine}"}
+    seed, out = json.loads(run["config_json"])["seed"], {}
+    with get_conn() as conn:
+        evals = [dict(r) for r in conn.execute(
+            "SELECT symbol, horizon, selected_model, data_end FROM model_evaluations WHERE run_id=? ORDER BY symbol, horizon", (run["run_id"],)).fetchall()]
+    data: dict[str, pd.DataFrame] = {}
+    for e in evals:
+        symbol, h = e["symbol"], e["horizon"]
+        key = f"{symbol}:{h}"
+        if symbol not in data:
+            ds = build_dataset(symbol, engine)
+            data[symbol] = ds[ds.index >= pd.Timestamp(settings.study_start)]
+        usable = data[symbol].dropna(subset=REQUIRED_MARKET + ["close"])
+        if usable.empty:
+            out[key] = "error: no usable prices"
+            continue
+        day = usable.index[-1].strftime("%Y-%m-%d")
+        with get_conn() as conn:
+            if conn.execute("SELECT 1 FROM forecasts WHERE run_id=? AND symbol=? AND horizon=? AND feature_date=?",
+                            (run["run_id"], symbol, h, day)).fetchone():
+                out[key] = "already stored"
+                continue
+            bt = pd.read_sql_query("SELECT model_name, date, y_true, y_pred FROM backtest_predictions WHERE run_id=? AND symbol=? AND horizon=? AND model_name=?",
+                                   conn, params=(run["run_id"], symbol, h, e["selected_model"]))
+        _store_forecasts(run["run_id"], symbol, h,
+                         final_forecasts(data[symbol], h, e["selected_model"], bt, seed, trained_through=e["data_end"]), utc_now())
+        out[key] = "ok"
+    return out
 
 
 def _store_features(run_id: str, symbol: str, data: pd.DataFrame) -> None:

@@ -43,12 +43,14 @@ def test_walk_forward_respects_embargo(monkeypatch):
         assert train_max + timedelta(days=h) <= test_min
 
 
-def test_summary_selects_lowest_validation_rmse():
+def test_summary_keeps_the_best_baseline_unless_ml_is_significantly_better():
     data = _dataset()
     bt = forecasting.walk_forward(data, 1, seed=0)
     s = forecasting.summarise(bt, 1)
     val = {n: m["validation"]["rmse"] for n, m in s["models"].items() if "validation" in m}
-    assert s["selected_model"] == min(val, key=val.get)
+    # random walk: any lead of a trained model is luck, so a baseline must be selected
+    assert s["selected_model"] == min(("zero", "hist_mean"), key=val.get)
+    assert s["selection"]["ml_selected"] is False
     assert "ridge_sentiment_vs_ridge_market" in s["ablation"]["validation"]
 
 
