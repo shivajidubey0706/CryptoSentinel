@@ -174,6 +174,13 @@ def load(cur, table: str, cols: list[str], rows) -> str:
     return tmp
 
 
+def one_per_key(rows: list[tuple], cols: list[str], key: tuple[str, ...]) -> list[tuple]:
+    """Two runs of a job can start in the same second. PostgreSQL rejects a
+    whole statement that writes one key twice, so the later row is sent."""
+    at = [cols.index(k) for k in key]
+    return list({tuple(r[i] for i in at): r for r in rows}.values())
+
+
 def merge(cur, table: str, cols: list[str], key: tuple[str, ...], *, update: tuple[str, ...] = (), only_if: str = "TRUE",
           synced_at: str | None = None, has_synced: bool = True) -> int:
     """Adds the loaded rows. Existing rows are left alone except for the
@@ -235,10 +242,11 @@ def _save_queue() -> dict:
             for keep in (1, 0):  # bundle rows only fill gaps; changed rows may update
                 if not local.execute("SELECT 1 FROM _sync_queue WHERE tbl=? AND keep=? AND seq<=? LIMIT 1", (t.name, keep, last)).fetchone():
                     continue
-                q = select_local(local, t.name, f"({t.save_if}) AND t.rowid IN (SELECT rid FROM _sync_queue WHERE tbl=? AND keep=? AND seq<=?)")
+                q = select_local(local, t.name, f"({t.save_if}) AND t.rowid IN (SELECT rid FROM _sync_queue WHERE tbl=? AND keep=? AND seq<=?)") + " ORDER BY t.rowid"
                 rows = [tuple(r) for r in local.execute(q, (t.name, keep, last))]
                 if rows:
-                    batches.append((t, keep, transfer_columns(local, t.name), rows))
+                    cols = transfer_columns(local, t.name)
+                    batches.append((t, keep, cols, one_per_key(rows, cols, t.key)))
     if batches:
         now = utc_now()
         with pg.connection() as remote, remote.raw.cursor() as cur:

@@ -111,6 +111,11 @@ def test_old_daily_sentiment_is_kept_when_headlines_are_not_local(monkeypatch, t
     assert rows[day(90)] == 9 and rows[day(2)] == 1
 
 
+def test_rows_with_the_same_key_are_sent_once():
+    rows = [("predict", "api", "t1", "error"), ("predict", "api", "t1", "ok"), ("predict", "api", "t2", "ok")]
+    assert sync.one_per_key(rows, ["job", "trigger", "started_at", "status"], sync.BY_NAME["job_runs"].key) == rows[1:]
+
+
 # ── Helpers ────────────────────────────────────────────────────────────────
 
 def _candle(symbol, d, close):
@@ -287,6 +292,14 @@ def test_saving_updates_only_real_changes_and_never_deletes(postgres, temp_db):
     assert _remote("SELECT realized_return AS x FROM pm_predictions")[0]["x"] == 0.07
 
 
+def test_two_runs_in_the_same_second_do_not_block_saving(postgres, temp_db):
+    sync.start()
+    with get_conn() as conn:
+        for status in ("error", "ok"):
+            conn.execute("INSERT INTO job_runs(job,trigger,started_at,status) VALUES ('predict','api',?,?)", (day(0) + "T01:00:00Z", status))
+    assert sync.save()["status"] == "ok" and _remote("SELECT status FROM job_runs") == [{"status": "ok"}]
+
+
 def test_site_starts_without_the_database_and_restores_before_saving(postgres, temp_db, tmp_path, monkeypatch):
     sync.start()
     _candle("BTC", day(1), 100.0)
@@ -365,9 +378,10 @@ def test_unreachable_server_raises_unavailable_without_details(monkeypatch, capl
         pass
     pg.close()
     assert "topsecret" not in str(err.value) + caplog.text
-    with pytest.raises(pg.Unavailable) as err:
-        pg._conninfo("postgresql://someone:topsecret@host:notaport/x y=z")
-    assert "topsecret" not in str(err.value) and err.value.__cause__ is None
+    for wrong in ("postgresql://someone:topsecret@host/x?nonsense=1", "psql 'postgresql://someone:topsecret@host/x'"):
+        with pytest.raises(pg.Unavailable) as err:
+            pg._conninfo(wrong)
+        assert "topsecret" not in str(err.value) and err.value.__cause__ is None
 
 
 def test_tls_is_required_for_remote_servers():
