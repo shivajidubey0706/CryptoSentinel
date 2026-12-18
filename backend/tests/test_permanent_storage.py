@@ -98,6 +98,25 @@ def test_changes_are_noted_and_failed_saves_keep_them(monkeypatch, temp_db):
     assert _queue() == {("ohlcv_daily", 0)} and sync.status()["ok"] is False and sync.status()["rows_waiting"] == 1
 
 
+@pytest.mark.parametrize("statement", [
+    "INSERT INTO ohlcv_daily{c} VALUES {v} ON CONFLICT(symbol,date,provider) DO UPDATE SET close=excluded.close",
+    "INSERT OR REPLACE INTO ohlcv_daily{c} VALUES {v}",
+    "INSERT OR IGNORE INTO ohlcv_daily{c} VALUES {v}",
+    "UPDATE ohlcv_daily SET close=2"])
+def test_a_row_that_is_already_waiting_can_change_again(temp_db, statement):
+    """SQLite applies the outer statement's conflict rule inside a trigger, so
+    the trigger must not depend on its own."""
+    sync.install_triggers()
+    sql = statement.format(c="(symbol,date,provider,pair,quote_currency,open,high,low,close,fetched_at)", v="('BTC','2026-01-01','binance','X','USDT',1,1,1,2,'x')")
+    _candle("BTC", "2026-01-01", 1.0)
+    for _ in range(3):
+        with get_conn() as conn:
+            conn.execute(sql)
+    with get_conn() as conn:
+        rid = conn.execute("SELECT rowid AS r FROM ohlcv_daily").fetchone()["r"]
+        assert rid in [r["rid"] for r in conn.execute("SELECT rid FROM _sync_queue WHERE tbl='ohlcv_daily'")]
+
+
 def test_old_daily_sentiment_is_kept_when_headlines_are_not_local(monkeypatch, temp_db):
     patch_settings(monkeypatch, database_url="postgresql://db.example.com/x")
     set_state(sync.TEXT_FROM_KEY, day(45))

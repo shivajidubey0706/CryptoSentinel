@@ -131,9 +131,14 @@ def install_triggers() -> None:
         for t in TABLES:
             only = f" AND NEW.key IN {STATE_KEYS}" if t.name == "app_state" else ""  # not this module's own notes
             for event in ("INSERT", "UPDATE"):
+                # Not INSERT OR REPLACE: inside a trigger SQLite uses the outer statement's
+                # conflict rule, and an upsert would then fail on a row that is already queued.
                 conn.execute(f"""CREATE TRIGGER IF NOT EXISTS _sync_{t.name}_{event.lower()} AFTER {event} ON {t.name}
                                  WHEN (SELECT paused FROM _sync_meta) = 0{only}
-                                 BEGIN INSERT OR REPLACE INTO _sync_queue(tbl, rid) VALUES ('{t.name}', NEW.rowid); END""")
+                                 BEGIN
+                                   DELETE FROM _sync_queue WHERE tbl='{t.name}' AND rid=NEW.rowid;
+                                   INSERT INTO _sync_queue(tbl, rid) VALUES ('{t.name}', NEW.rowid);
+                                 END""")
 
 
 def local_columns(conn, table: str) -> list[str]:
@@ -298,7 +303,10 @@ def restore() -> dict:
     windows, got, size = _windows(), {}, 0
     with get_conn() as local:
         columns = {t.name: transfer_columns(local, t.name) for t in TABLES}
+        assets = [tuple(r) for r in local.execute("SELECT symbol, name, coingecko_id, binance_symbol, active FROM assets")]
     with pg.connection() as remote, remote.raw.cursor() as cur:
+        # news links refer to these rows; a new database does not have them yet
+        cur.executemany("INSERT INTO assets(symbol, name, coingecko_id, binance_symbol, active) VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING", assets)
         for t in TABLES:
             if t.restore is None:
                 continue
