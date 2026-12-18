@@ -12,7 +12,9 @@ COPY . .
 RUN useradd --create-home appuser && chown -R appuser /app
 USER appuser
 
+# Hosts such as Render set PORT; 8000 is the fallback.
 EXPOSE 8000
-HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"
+HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('PORT', '8000') + '/health')"
 # One worker: SQLite and the in-process scheduler lease are designed for a single writer process.
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+# The shell only fills in PORT; exec makes Uvicorn the main foreground process, so it receives stop signals.
+CMD ["sh", "-c", "exec uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers"]
