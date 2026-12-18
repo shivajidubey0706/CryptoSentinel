@@ -23,11 +23,12 @@ from pydantic import BaseModel, Field
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
+from app import pg
 from app.config import ASSET_REGISTRY, HORIZONS, settings
 from app.db import get_conn, get_state, init_db
 from app.deps import job_token_state, limiter, require_job_token
 from app.routers import account, assistant, market, predictions, system
-from app.services import forecasting, http, jobs, market_store, pipeline, research, scheduler, seed, sentiment
+from app.services import forecasting, http, jobs, market_store, pipeline, research, scheduler, seed, sentiment, sync
 from app.services.aggregation import daily_sentiment
 from app.services.forecasting import CANDIDATE_BY_NAME
 from app.services.market_data import coverage as price_coverage
@@ -46,6 +47,10 @@ def _prepare_data() -> None:
             seed.restore()
     except Exception:  # noqa: BLE001 — the API still works without it
         log.exception("seed bundle could not be restored")
+    try:
+        sync.start()  # rows saved since the bundle was made
+    except Exception:  # noqa: BLE001
+        log.error("the permanent database could not be used at start-up")
     finally:
         _data_ready.set()
     if settings.auto_catch_up:
@@ -71,6 +76,7 @@ async def lifespan(_app: FastAPI):
                     "Jobs can still run via scripts/pipeline.py or the scheduler.")
     yield
     scheduler.stop_background()
+    sync.stop()
 
 
 app = FastAPI(lifespan=lifespan, title="CryptoSentinel API", version=forecasting.CODE_VERSION,
@@ -78,6 +84,12 @@ app = FastAPI(lifespan=lifespan, title="CryptoSentinel API", version=forecasting
                           "and a sentiment research study. Research and education only; not investment advice.")
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+
+@app.exception_handler(pg.Unavailable)
+async def _accounts_unavailable(request: Request, exc: pg.Unavailable):
+    return JSONResponse(status_code=503, headers={"Retry-After": "30"},
+                        content={"detail": "Accounts are temporarily unavailable. Market pages still work. Try again in a minute."})
 
 
 class _WaitForData:

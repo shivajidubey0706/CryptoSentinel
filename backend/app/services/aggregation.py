@@ -40,6 +40,8 @@ def aggregate(engine: str, symbols: list[str] | None = None) -> int:
         if sample["a"]:
             searched |= set(pd.date_range(sample["a"], sample["b"], freq="D").strftime("%Y-%m-%d"))
         daily = _fill_missing_days(daily, df, symbols, searched)
+        from app.services import sync
+        fixed_before = sync.text_from() or ""  # the local copy has no complete headlines before this day
         now = utc_now()
         rows = [
             (
@@ -50,10 +52,10 @@ def aggregate(engine: str, symbols: list[str] | None = None) -> int:
             for r in daily.itertuples(index=False)
         ]
         with get_conn() as conn:
-            conn.execute("DELETE FROM daily_sentiment WHERE engine = ?" + (" AND symbol IN (%s)" % ",".join("?" * len(symbols)) if symbols else ""),
-                         (engine, *(symbols or [])))
+            conn.execute("DELETE FROM daily_sentiment WHERE engine = ?" + (" AND symbol IN (%s)" % ",".join("?" * len(symbols)) if symbols else "") + " AND date >= ?",
+                         (engine, *(symbols or []), fixed_before))
             conn.executemany(
-                """INSERT INTO daily_sentiment(symbol, date, engine, n_records, n_news, n_social, sent_mean, sent_std,
+                """INSERT OR IGNORE INTO daily_sentiment(symbol, date, engine, n_records, n_news, n_social, sent_mean, sent_std,
                        pos_prop, neu_prop, neg_prop, sent_news, sent_social, computed_at)
                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 rows,

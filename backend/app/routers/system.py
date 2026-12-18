@@ -10,7 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from app.config import BACKEND_DIR, settings
 from app.db import get_conn, get_state, utc_now
 from app.deps import job_token_state, limiter, require_job_token
-from app.services import jobs, market_store, scheduler
+from app.services import jobs, market_store, scheduler, sync
 from app.services.jobs import job_lock
 from app.services.market_store import freshness
 
@@ -74,7 +74,8 @@ def data_status():
         "recent_runs": jobs.recent_runs(25),
         "scheduler": sched,
         "price_models": {"active_versions": models, "latest_prediction_at": preds["t"], "predictions_stored": preds["n"], "status": model_status},
-        "storage": {"database_created_at": get_state("database_created_at"), "seed": json.loads(seeded) if seeded else None},
+        "storage": {"database_created_at": get_state("database_created_at"), "seed": json.loads(seeded) if seeded else None,
+                    "permanent": sync.status()},
         "jobs_protected": True,  # fail closed: either a token is required or the endpoints are disabled
         "job_endpoints": {"state": "protected" if job_token_state() == "configured" else "disabled",
                           "detail": "X-Job-Token required (constant-time check); 6/h refresh, 2/h training per IP; one run at a time"

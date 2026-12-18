@@ -118,7 +118,10 @@ export function DataStatusView() {
         <p className="mb-2 text-[12.5px] leading-5 text-[color:var(--ink-2)]">
           Storage: this server&apos;s database was created {fmtDateTime(s.storage.database_created_at)}.
           {s.storage.seed && <> It was filled from the bundle saved {fmtDateTime(s.storage.seed.bundle_created_at)} (candles to {fmtDate(s.storage.seed.candles_through)}).</>}
-          {' '}If that date keeps moving, the host does not keep its disk, and accounts and watchlists are lost at each restart.
+          {s.storage.permanent?.configured && (s.storage.permanent.ok
+            ? <> Accounts and new data are kept in a permanent database, last saved {fmtDateTime(s.storage.permanent.last_success_at)}.</>
+            : <> <strong>The permanent database is not reachable right now.</strong> Sign-in may fail; new data is saved as soon as it answers.</>)}
+          {!s.storage.permanent?.configured && <> If that date keeps moving, the host does not keep its disk, and accounts and watchlists are lost at each restart.</>}
         </p>
         <p className="mb-3 text-[12px] leading-5 text-[color:var(--ink-3)]">
           Jobs are started by the scheduler, by <code className="font-mono">python scripts/pipeline.py daily-refresh</code> on the server, or by an operator calling the job endpoints with the
