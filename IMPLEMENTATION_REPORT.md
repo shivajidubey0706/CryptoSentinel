@@ -32,7 +32,7 @@ The bug details are in [docs/BUG_FIX_REPORT.md](docs/BUG_FIX_REPORT.md).
 
 # Round 5: production audit (17 Dec 2026)
 
-**Status: fixed and tested locally, not deployed.** The live site keeps its old behaviour until this branch is merged and the settings in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (section 0) are in place.
+**Status: merged and deployed on 18 Dec 2026.** Automatic daily runs also need the settings in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (section 0).
 
 | Topic | Result |
 | --- | --- |

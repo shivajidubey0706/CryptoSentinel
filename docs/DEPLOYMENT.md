@@ -12,7 +12,7 @@
 | Daily workflow | 15 scheduled runs, **15 failures**, all at "Wake the API" with curl exit code 3 (malformed URL): the secret `API_BASE_URL` is empty or missing. |
 | Sitemap | Pointed to `http://localhost:3000` (`NEXT_PUBLIC_SITE_URL` not set). |
 
-The branch `research-live-data` contains all fixes (it includes `cryptosentinel-production-fixes`). It has **not** been deployed, so the live site still shows the old behaviour until you merge it and complete the steps below.
+The production fixes (`cryptosentinel-production-fixes`) were merged and are live since 18 Dec 2026. The research-page update is on `research-live-data` and has **not** been deployed; the live research page keeps showing the old dataset until you merge it and complete the steps below.
 
 ### What you need to do
 
