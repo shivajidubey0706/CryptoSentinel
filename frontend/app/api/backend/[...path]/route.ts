@@ -4,6 +4,8 @@ import { getBackendBaseUrl } from '../../backend-url';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+// A sleeping backend can take about a minute to wake; wait for it.
+export const maxDuration = 60;
 
 type BackendRouteContext = {
   params: Promise<{
@@ -91,7 +93,9 @@ async function proxyToBackend(request: NextRequest, context: BackendRouteContext
   } catch {
     return NextResponse.json(
       {
-        detail: 'Cannot reach the CryptoSentinel backend. Start it with: cd backend && uvicorn main:app --port 8000',
+        detail: process.env.NODE_ENV === 'production'
+          ? 'The data server is not responding. It may be waking up; try again in a minute.'
+          : 'Cannot reach the CryptoSentinel backend. Start it with: cd backend && uvicorn main:app --port 8000',
       },
       { status: 502 }
     );

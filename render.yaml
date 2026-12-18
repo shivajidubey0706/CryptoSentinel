@@ -1,8 +1,10 @@
 # Example Render blueprint for the backend (the frontend deploys to Vercel or
 # any Node host; see docs/DEPLOYMENT.md). A persistent disk is required: the
 # SQLite database, user accounts and model artefacts live in /app/data.
-# Render's free web services have no persistent disk and sleep when idle, so
-# this needs a paid instance; otherwise use Postgres-backed hosting (not yet supported).
+# Render's free web services have no persistent disk and sleep when idle. There
+# the app starts from the bundle in backend/seed/ (candles, models, forecasts),
+# but accounts and watchlists are lost at every restart. Keeping those needs
+# this paid plan with the disk below.
 services:
   - type: web
     name: cryptosentinel-api
@@ -18,6 +20,8 @@ services:
       - key: JOB_TOKEN
         generateValue: true
       - key: PROXY_SHARED_SECRET
+        sync: false
+      - key: COINGECKO_API_KEY   # free Demo key; without it Render's shared IPs often get HTTP 429
         sync: false
       - key: COOKIE_SECURE
         value: "true"

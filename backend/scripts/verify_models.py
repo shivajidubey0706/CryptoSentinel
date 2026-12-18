@@ -120,6 +120,7 @@ def verify() -> dict:
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles default to cp1252
     rep = verify()
     if "--json" in sys.argv:
         print(json.dumps(rep, indent=1))

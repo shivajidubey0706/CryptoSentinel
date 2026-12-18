@@ -99,6 +99,7 @@ python scripts/pipeline.py daily-refresh                # candles â†’ snapshot â
 python scripts/pipeline.py train-price-models [--coins] # retrain + evaluate + activate new version
 python scripts/pipeline.py predict                      # predictions from active models only
 python scripts/pipeline.py scheduler                    # long-running worker
+python scripts/pipeline.py export-seed                  # save candles + models to seed/ for hosts without a disk
 python scripts/pipeline.py data-status                  # JSON status report
 # sentiment study: all | init-db | load-sample | refresh-live | score | train | import-text | import-prices | status
 ```

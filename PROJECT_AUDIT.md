@@ -1,5 +1,7 @@
 # CryptoSentinel — Project audit
 
+> **Update, 17 Dec 2026.** Production was audited. Architecture: browser → Vercel (Next.js, root directory `frontend`) → same-origin proxy `/api/backend/*` → FastAPI on Render → SQLite and model files. The architecture is sound. The Render instance has **no persistent disk**, which emptied the predictions and deletes accounts, and the scheduled refresh has never succeeded because a GitHub secret is missing. See [docs/BUG_FIX_REPORT.md](docs/BUG_FIX_REPORT.md) for problems and fixes, and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (section 0) for what needs your action. The audit below is from October 2026.
+
 Audit date: 24 Oct 2026 (UTC). Everything below was checked by running code, commands or HTTP requests on this machine unless marked otherwise. Command output quoted here is real output from this session.
 
 ## 0. Environment found

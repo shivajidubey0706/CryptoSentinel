@@ -19,6 +19,8 @@ Market platform (real exchange / CoinGecko data, price models):
     python scripts/pipeline.py predict             # predictions from the active models only
     python scripts/pipeline.py scheduler           # long-running worker (quotes, daily refresh, weekly training)
     python scripts/pipeline.py data-status
+    python scripts/pipeline.py export-seed         # write backend/seed/ from this database (--research: study too)
+    python scripts/pipeline.py restore-seed        # fill missing rows and models from backend/seed/
 """
 
 from __future__ import annotations
@@ -40,7 +42,8 @@ def main() -> int:
     parser.add_argument("command", choices=["all", "init-db", "load-sample", "refresh-live", "score", "train",
                                             "import-text", "import-prices", "status",
                                             "backfill", "refresh-quotes", "daily-refresh", "train-price-models",
-                                            "predict", "scheduler", "data-status"])
+                                            "predict", "scheduler", "data-status", "export-seed", "restore-seed"])
+    parser.add_argument("--research", action="store_true", help="export-seed: also rewrite the sentiment-study part")
     parser.add_argument("--coins", help="comma-separated subset of coins for backfill / train-price-models")
     parser.add_argument("path", nargs="?", help="CSV path for import-text / import-prices")
     parser.add_argument("--live", action="store_true", help="also fetch live market data and news")
@@ -51,6 +54,12 @@ def main() -> int:
     coins = [c.strip().upper() for c in args.coins.split(",")] if args.coins else None
     if args.command in {"backfill", "refresh-quotes", "daily-refresh", "train-price-models", "predict", "scheduler", "data-status"}:
         return market_command(args.command, coins)
+    if args.command in {"export-seed", "restore-seed"}:
+        from app.services import seed
+
+        init_db()
+        report = seed.export(args.research) if args.command == "export-seed" else seed.restore()
+        print(json.dumps(report, indent=2)); return 1 if report.get("status") in {"corrupt", "incompatible"} else 0
     if args.command == "init-db":
         init_db(); print(f"database ready at {database_path()}"); return 0
     if args.command == "status":
@@ -88,7 +97,7 @@ def market_command(command: str, coins: list[str] | None) -> int:
         ok = report["tickers"].get("status") != "error"
     elif command == "daily-refresh":
         report = scheduler.daily_refresh(trigger="cli")
-        ok = report["candles"]["status"] != "error"
+        ok = report["candles"]["status"] == "ok" and not any(v.startswith("error") for v in report["predictions"].values())
     elif command == "train-price-models":
         r = price_models.train(coins, trigger="cli")
         report = {"version": r["version"], "models": {k: {kk: v.get(kk) for kk in ("status", "regressor", "classifier", "best_ml", "reason")}

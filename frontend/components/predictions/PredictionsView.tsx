@@ -13,16 +13,22 @@ import { fmtDate, fmtNum, fmtPct, toneClass } from '@/lib/format';
 import type { ClfMetrics, HorizonPrediction, ModelsResponse, OosResponse, PredictionDetail, PredictionsOverview, RegMetrics } from '@/lib/market';
 import { MODEL_NAMES } from '@/lib/market';
 
+/** Viewing this page starts an overdue refresh on the server, so check again
+ * soon while any forecast is stale; stop once everything is current. */
+const refreshWhileStale = (d?: PredictionsOverview) =>
+  d?.coins.some(c => Object.values(c.horizons).some(x => x.forecast?.status === 'stale')) ? 30_000 : 0;
+
 export function PredictionsView() {
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const overview = useApi<PredictionsOverview>('/predictions');
+  const overview = useApi<PredictionsOverview>('/predictions', { refreshInterval: refreshWhileStale });
   const coin = (params.get('coin') || 'BTC').toUpperCase();
-  const detail = useApi<PredictionDetail>(`/predictions/${coin}`);
+  const detail = useApi<PredictionDetail>(`/predictions/${coin}`, { refreshInterval: d => (d && Object.values(d.horizons).some(h => h.forecast?.status === 'stale') ? 30_000 : 0) });
   const select = (s: string) => router.replace(`${pathname}?coin=${s}`, { scroll: false });
   const models = useApi<ModelsResponse>('/price-models');
   const all = models.data?.models ?? [];
+  const stale = (overview.data?.coins ?? []).filter(c => Object.values(c.horizons).some(x => x.forecast?.status === 'stale')).map(c => c.symbol);
   const sigBetter = all.filter(m => m.dm_p_test != null && m.dm_p_test < 0.05 && (m.dm_stat_test ?? 0) < 0).length;
 
   return (
@@ -37,6 +43,12 @@ export function PredictionsView() {
           : <>On the untouched test year, only {sigBetter} of {all.length} models were significantly more accurate than predicting “no change”. </>)}
         Forecasts are statistical estimates for research and education, not trading advice. <Link href="/risk" className="underline">Risk disclosure</Link>
       </div>
+
+      {stale.length > 0 && (
+        <div role="status" className="rounded-xl border border-[rgb(var(--warn-rgb)/0.4)] bg-[rgb(var(--warn-rgb)/0.07)] px-4 py-2.5 text-[13px] leading-6 text-[color:var(--ink-2)]">
+          <strong className="text-[color:var(--warn)]">Stale forecasts</strong> for {stale.length === overview.data?.coins.length ? 'all coins' : stale.join(', ')}: the newest daily candles have not been processed yet. This page checks again every 30 seconds.
+        </div>
+      )}
 
       {overview.error ? <ErrorBox error={overview.error} onRetry={() => overview.mutate()} /> : !overview.data ? <Loading height={300} /> : (
         <section className="panel overflow-hidden">
@@ -110,28 +122,29 @@ function HorizonEvaluation({ symbol, h }: { symbol: string; h: HorizonPrediction
   const ev = h.evaluation;
   const row = (label: string, m: RegMetrics | null | undefined) => (
     <tr key={label}><td>{label}</td><td className="num">{fmtNum(m?.rmse, 4)}</td><td className="num">{fmtNum(m?.mae, 4)}</td>
-      <td className="num">{m?.direction_acc != null ? fmtPct(m.direction_acc, 1, false) : '–'}</td><td className="num">{m ? m.n : '–'}</td></tr>
+      <td className="num">{m?.direction_acc != null ? fmtPct(m.direction_acc, 1, false) : '–'}</td><td className="num">{fmtPct(m?.price_mape, 2, false)}</td>
+      <td className="num">{fmtNum(m?.rmse_vs_zero, 3)}</td><td className="num">{m ? m.n : '–'}</td></tr>
   );
   const crow = (label: string, m: ClfMetrics | null | undefined) => (
     <tr key={label}><td>{label}</td><td className="num">{fmtPct(m?.accuracy, 1, false)}</td><td className="num">{fmtPct(m?.up_share, 1, false)}</td>
       <td className="num">{m?.precision_up != null ? fmtPct(m.precision_up, 1, false) : '–'}</td><td className="num">{m?.recall_up != null ? fmtPct(m.recall_up, 1, false) : '–'}</td>
-      <td className="num">{fmtNum(m?.brier, 4)}</td></tr>
+      <td className="num">{m?.f1_up != null ? fmtPct(m.f1_up, 1, false) : '–'}</td><td className="num">{fmtNum(m?.roc_auc, 3)}</td><td className="num">{fmtNum(m?.brier, 4)}</td><td className="num">{fmtNum(m?.ece, 3)}</td></tr>
   );
   return (
     <Panel title={`${h.horizon}-day horizon: out-of-sample evaluation`}
       sub={<>Validation {fmtDate(h.model?.validation_range[0])} – {fmtDate(h.model?.validation_range[1])} (used to choose the model) · test {fmtDate(h.model?.test_range[0])} – {fmtDate(h.model?.test_range[1])} (never used for any choice). Every prediction below came from a model trained only on earlier data.</>}
       actions={<div className="seg" role="group" aria-label="Period">{(['test', 'validation'] as const).map(s => <button key={s} type="button" aria-pressed={seg === s} onClick={() => setSeg(s)}>{s === 'test' ? 'Test year' : 'Validation'}</button>)}</div>}>
-      <div className="grid gap-5 xl:grid-cols-[1.25fr_1fr]">
+      <div className="grid gap-5">
         <div>
           {oos.error ? <ErrorBox error={oos.error} /> : !oos.data ? <Loading height={240} /> : oos.data.rows.length === 0 ? <Empty title="No out-of-sample rows" /> : (
             <TimeSeriesChart ariaLabel={`Actual vs predicted ${h.horizon}-day returns`} series={series} format={v => fmtPct(v, 1)} height={240} zeroLine />
           )}
           <p className="mt-2 text-[11.5px] leading-5 text-[color:var(--ink-3)]">Bars: what actually happened over the next {h.horizon} day(s). Line: the best machine-learning model&apos;s forecast made beforehand. Forecasts hugging zero mean the model found little to predict.</p>
         </div>
-        <div className="space-y-4 overflow-x-auto">
+        <div className="min-w-0 space-y-4 overflow-x-auto">
           <table className="data-table">
             <caption className="mb-1 text-left text-[12px] font-semibold text-[color:var(--ink-2)]">Return forecast ({seg})</caption>
-            <thead><tr><th>Model</th><th className="num">RMSE</th><th className="num">MAE</th><th className="num">Direction</th><th className="num">n</th></tr></thead>
+            <thead><tr><th>Model</th><th className="num">RMSE</th><th className="num">MAE</th><th className="num">Direction</th><th className="num" title="Mean absolute percentage error of the implied price">Price MAPE</th><th className="num" title="RMSE relative to always predicting no change; below 1 is better">vs no-change</th><th className="num">n</th></tr></thead>
             <tbody>
               {row(`${MODEL_NAMES[reg]} (selected)`, ev.selected_regressor[seg])}
               {reg !== 'zero' && row('No-change baseline', ev.no_change_baseline[seg])}
@@ -140,7 +153,7 @@ function HorizonEvaluation({ symbol, h }: { symbol: string; h: HorizonPrediction
           </table>
           <table className="data-table">
             <caption className="mb-1 text-left text-[12px] font-semibold text-[color:var(--ink-2)]">Direction (up / down), {seg}</caption>
-            <thead><tr><th>Model</th><th className="num">Accuracy</th><th className="num">Up days</th><th className="num">Precision</th><th className="num">Recall</th><th className="num">Brier</th></tr></thead>
+            <thead><tr><th>Model</th><th className="num">Accuracy</th><th className="num">Up days</th><th className="num">Precision</th><th className="num">Recall</th><th className="num">F1</th><th className="num">AUC</th><th className="num">Brier</th><th className="num" title="Expected calibration error: average gap between predicted and observed frequency">Cal. error</th></tr></thead>
             <tbody>{crow(MODEL_NAMES[h.model?.classifier ?? 'base_rate'], ev.direction[seg])}</tbody>
           </table>
           {ev.interval && (

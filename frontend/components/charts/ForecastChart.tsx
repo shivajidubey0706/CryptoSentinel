@@ -9,7 +9,7 @@
 import { useMemo, useState } from 'react';
 import { useApi } from '@/lib/api';
 import { fmtDate, fmtPct, fmtUsd } from '@/lib/format';
-import type { HistoryResponse, HorizonPrediction } from '@/lib/market';
+import { PROVIDER_NAMES, type HistoryResponse, type HorizonPrediction } from '@/lib/market';
 
 const DAY = 86_400_000;
 const LOOKBACK = 60;
@@ -62,6 +62,7 @@ function Plot({ rows, h }: { rows: HistoryResponse['rows']; h: HorizonPrediction
 
   const line = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.day).toFixed(1)},${y(p.close).toFixed(1)}`).join('');
   const area = pts.length ? `${line}L${x(pts[pts.length - 1].day).toFixed(1)},${H - padB}L${x(pts[0].day).toFixed(1)},${H - padB}Z` : '';
+  const sources = [...new Set(rows.map(r => r.provider).filter((p): p is string => !!p))].map(p => PROVIDER_NAMES[p] ?? p).join(' and ');
   const ticks = [y0 + pad, (y0 + y1) / 2, y1 - pad];
   const slots = [...pts.map(p => p.day), dTgt];
   const summary = `${pts.length} daily closes up to ${fmtDate(f.feature_date)} (last close ${fmtUsd(f.reference_price)}). ` +
@@ -139,7 +140,7 @@ function Plot({ rows, h }: { rows: HistoryResponse['rows']; h: HorizonPrediction
         )}
       </div>
       <figcaption className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-[color:var(--ink-3)]">
-        <span className="inline-flex items-center gap-1.5"><span className="legend-swatch" style={{ background: 'var(--series-1)' }} />Observed close (Binance, UTC days)</span>
+        <span className="inline-flex items-center gap-1.5"><span className="legend-swatch" style={{ background: 'var(--series-1)' }} />Observed close ({sources || 'exchange'}, UTC days)</span>
         <span className="inline-flex items-center gap-1.5"><span className="legend-swatch" style={{ background: 'var(--series-2)' }} />Model forecast ({h.model?.regressor_label})</span>
         <span className="inline-flex items-center gap-1.5"><span className="legend-dot" style={{ background: 'rgb(var(--series-2-rgb)/0.35)' }} />80% range (empirical)</span>
       </figcaption>

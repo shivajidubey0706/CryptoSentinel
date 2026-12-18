@@ -1,5 +1,54 @@
 # Bug-fix report
 
+# Round 5 (17 Dec 2026): production audit
+
+Branch `cryptosentinel-production-fixes`. Checked against the live site, the public GitHub Actions history and a clean checkout with an empty disk.
+
+## Why predictions failed
+
+**On the live site: the backend starts with an empty database.** When woken it reported 0 candles and 0 models, and its job history started at run 1. This matches Render's free plan, which deletes the disk on every sleep or redeploy (inferred from this behaviour; the plan itself was not visible). Trained models and candles are git-ignored, so nothing could put them back, and nothing ran the backfill or training. Every coin answered "No trained model yet".
+
+**The daily job that should have helped never ran.** All 15 scheduled GitHub runs (2–17 Dec) failed in about 1 second with curl exit code 3, a malformed URL: the `API_BASE_URL` secret is empty.
+
+**On the local copy: old forecasts shown as current.** The newest candle was 23 Oct. In December the page still showed "Next 1 day" from a BTC price of $81,189, when BTC was near $44,000, with no warning.
+
+## Bugs fixed
+
+| # | Problem | Fix | Test (`test_production_fixes.py` unless noted) |
+| --- | --- | --- | --- |
+| 1 | Server with an empty disk has no data or models | Seed bundle in `backend/seed/`, restored and checked at start-up; newest candles then fetched | `test_empty_server_serves_predictions_after_restore` |
+| 2 | Old forecasts shown as current | API returns `status`, `days_behind`; UI shows a stale warning | `test_old_forecast_is_labelled_stale` |
+| 3 | Nothing fetched missed days unless a scheduler was running | Overdue refresh starts at start-up or on a page view, at most every 15 min | `test_catch_up_runs_once_and_only_when_behind` |
+| 4 | One missing or damaged model file made `/predictions` fail for all coins (HTTP 500) | Reported per coin, with the last stored forecast | `test_missing_artefact_…`, `test_corrupt_artefact_…` |
+| 5 | Missing inputs returned an old forecast silently | Clear reason returned | `test_feature_mismatch_is_explained` |
+| 6 | A failed daily refresh counted as done until the next day | Real status recorded; retried after 30 min | `test_failed_refresh_is_recorded_and_retried` |
+| 7 | A provider that answered without the newest candle counted as success, so the fallback was never tried | Falls through to the next provider in the same run | `test_primary_without_the_newest_day_…` (`test_market_store.py`) |
+| 8 | 7-day validation targets used the first test-period prices (leak into selection) | Purged | `test_validation_targets_never_reach_into_the_test_period` |
+| 9 | ML models selected on leads as small as 0.02% | Must beat the best baseline significantly | `test_ml_is_selected_only_when_significantly_better` |
+| 10 | Scheduler lease (2 min) expired during training (20 min), so a second worker could start it again | Renewed during long jobs; taken atomically | `test_lease_is_renewed_during_long_jobs` |
+| 11 | Weekly training skipped if the server restarted after Sunday's daily run | Checked independently | `test_weekly_training_does_not_depend_on_the_daily_run` |
+| 12 | Two model versions for one day counted twice in the track record | Each day counted once | `test_track_record_counts_each_day_once` |
+| 13 | Interrupted jobs shown as "running" forever | Closed at start-up | `test_abandoned_runs_are_closed` |
+| 14 | The workflow passed as soon as a refresh *started* | Checks its secrets, then waits for confirmed current data | Steps exercised locally |
+| 15 | Unpinned Python packages, although model files only work with the scikit-learn version that wrote them | Exact versions pinned | `test_committed_bundle_is_intact_and_loadable` |
+| 16 | Live sitemap pointed to `http://localhost:3000` | Falls back to Vercel's production URL | Checked in the build |
+| 17 | The wake-up ping never read its response, so every page held a connection open | Response is read | Browser run |
+| 18 | Chart always said "Binance", even for Coinbase candles | Shows the real provider | – |
+| 19 | `/methodology` was 124 px too wide on phones | Tables scroll inside their panel | Browser run |
+| 20 | `audit_candles.py` crashed on a Windows console | UTF-8 output | Run on Windows |
+
+One existing test, `test_update_resumes_and_falls_back`, was changed: it asserted bug 7 (a provider three days behind counted as "ok"). Its other checks are unchanged.
+
+## Verified and left alone
+
+- **Candles:** 49,733 rows, 18 coins, no duplicates, gaps or invalid values. The newest BTC candle equals Binance's. Closes for five coins are within 0.16% of Coinbase; the gap is USDT against USD.
+- **News:** four RSS feeds read, 46 new texts stored, scored and dated correctly; a second run added none.
+- **Historical sample news** is labelled as historical on the research page.
+- **INR:** the project has no INR conversion, so there is no hard-coded rate to fix. Prices are in USDT (Binance) or USD (Coinbase, CoinGecko) and labelled with their source.
+
+
+# Earlier rounds
+
 Date: 25 Oct 2026 (UTC 24 Oct). Environment: Windows 11, Node 24.19, Next.js 16.4.3 (dev server on :3000, your process), Python 3.14.8, FastAPI backend on :8000 (your process, `--reload`).
 
 ## How the issues were collected

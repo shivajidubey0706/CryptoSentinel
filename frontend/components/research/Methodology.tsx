@@ -209,7 +209,7 @@ function Results({ p1, p3 }: { p1: PerformanceResponse; p3: PerformanceResponse 
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Panel title="Granger tests (HAC-robust)" sub={p1.notes.granger}>
-          <table className="data-table">
+          <div className="overflow-x-auto"><table className="data-table">
             <thead><tr><th>Direction</th><th className="num">Lags</th><th className="num">n</th><th className="num">F</th><th className="num">p-value</th></tr></thead>
             <tbody>
               {mainGranger.map((x, i) => (
@@ -227,12 +227,12 @@ function Results({ p1, p3 }: { p1: PerformanceResponse; p3: PerformanceResponse 
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
           <p className="mt-3 text-[12px] leading-5 text-[color:var(--ink-3)]">Each regression controls for the asset&apos;s own lags and 7-day volatility; standard errors are Newey–West (5 lags). Highlighted p-values are below 0.05.</p>
         </Panel>
         <Panel title="Accuracy by volatility regime (test period)" sub="RMSE of each model on high- and low-volatility days.">
           {p1.evaluation.regimes.test ? (
-            <table className="data-table">
+            <div className="overflow-x-auto"><table className="data-table">
               <thead><tr><th>Model</th><th className="num">1d high-vol</th><th className="num">1d low-vol</th><th className="num">3d high-vol</th><th className="num">3d low-vol</th></tr></thead>
               <tbody>
                 {Object.keys(MODEL_LABELS).map(m => (
@@ -245,7 +245,7 @@ function Results({ p1, p3 }: { p1: PerformanceResponse; p3: PerformanceResponse 
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           ) : <Empty title="No test-period regime data" />}
         </Panel>
       </div>

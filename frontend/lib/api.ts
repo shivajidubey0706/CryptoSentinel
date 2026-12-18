@@ -22,7 +22,7 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   try {
     response = await fetch(`${BACKEND}${path}`, { cache: 'no-store', ...init });
   } catch {
-    throw new ApiError('Cannot reach the backend. Is it running on port 8000?', 0);
+    throw new ApiError('Cannot reach the server. Check your connection and try again.', 0);
   }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {

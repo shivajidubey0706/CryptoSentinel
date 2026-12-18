@@ -63,12 +63,15 @@ export type HistoryRow = {
 };
 export type HistoryResponse = { symbol: string; name: string; timezone: string; total: number; missing_days: number; rows: HistoryRow[]; columns_note: Record<string, string> };
 
-export type RegMetrics = { n: number; mae: number; rmse: number; r2_oos_vs_zero: number | null; r2_oos_vs_mean?: number | null; direction_acc: number | null; up_share: number | null };
+export type RegMetrics = { n: number; mae: number; rmse: number; r2_oos_vs_zero: number | null; r2_oos_vs_mean?: number | null; direction_acc: number | null; up_share: number | null;
+  price_mape?: number; rmse_vs_zero?: number | null };
 export type ClfMetrics = {
   n: number; up_share: number; accuracy: number; precision_up: number | null; recall_up: number | null; predicted_up_share: number;
-  brier: number; log_loss: number; roc_auc: number | null;
+  brier: number; log_loss: number; roc_auc: number | null; f1_up?: number | null; ece?: number;
+  calibration?: { n: number; predicted: number; observed: number }[];
 };
 export type Forecast = {
+  status: 'current' | 'stale'; expected_feature_date: string; days_behind: number;
   feature_date: string; target_date: string; created_at: string; reference_price: number; predicted_return: number; predicted_price: number;
   lower_return: number; upper_return: number; lower_price: number; upper_price: number; p_up: number;
   regressor: string; classifier: string; baseline_selected: boolean; classifier_is_baseline: boolean; interval_note: string; reference_note: string;
@@ -83,9 +86,9 @@ export type PredictionHistory = {
   lower_return: number; upper_return: number; p_up: number; regressor: string; realized_return: number | null;
 };
 export type HorizonPrediction = {
-  available: boolean; horizon: number; reason?: string;
+  available: boolean; horizon: number; reason?: string; problem?: string | null;
   model?: { version: string; created_at: string; regressor: string; classifier: string; regressor_label: string; classifier_label: string;
-    best_ml_regressor: string; validation_range: [string, string]; test_range: [string, string]; history_start: string; data_source: Record<string, number> };
+    best_ml_regressor: string; selection_rule?: string | null; trained_through?: string | null; validation_range: [string, string]; test_range: [string, string]; history_start: string; data_source: Record<string, number> };
   forecast?: Forecast | null;
   evaluation?: {
     selected_regressor: { validation: RegMetrics | null; test: RegMetrics | null };
@@ -140,7 +143,7 @@ export type ProviderHealth = 'healthy' | 'degraded' | 'unavailable' | 'not_check
 export type DataStatus = {
   tickers: { as_of: string | null; age_seconds: number | null; freshness: Freshness; ttl_seconds: number };
   snapshots: { as_of: string | null; age_seconds: number | null; freshness: Freshness; ttl_seconds: number };
-  candles: { latest_day: string | null; rows: number; expected_latest_day: string; up_to_date: boolean;
+  candles: { latest_day: string | null; rows: number; expected_latest_day: string; up_to_date: boolean; coins_behind: string[];
     coverage: { symbol: string; provider: string; first: string; last: string; n: number; fetched_at: string; missing_days: number }[]; missing_days_total: number };
   providers: { provider: string; role: string | null; health: ProviderHealth; reason: string; observed?: 'fetch' | 'probe';
     last_attempt_at: string | null; last_success_at: string | null; last_error_at: string | null; last_error: string | null; consecutive_failures: number; last_latency_ms: number | null;
@@ -152,7 +155,8 @@ export type DataStatus = {
     last_daily_refresh: { at: string; day: string; status: string } | null; last_weekly_train: { at: string; version: string } | null;
     mode: 'in_api_process' | 'external_worker' | 'not_scheduled'; mode_note: string; scheduled_runs_recorded: number; last_scheduled_run_at: string | null };
   price_models: { active_versions: { version: string; created_at: string; n_models: number }[]; latest_prediction_at: string | null; predictions_stored: number;
-    status: { active: number; evaluated: number; artefacts_present: number; baseline_selected: number; trained_at: string | null } };
+    status: { active: number; evaluated: number; artefacts_present: number; baseline_selected: number; predictions_current: number; trained_at: string | null } };
+  storage: { database_created_at: string | null; seed: { at: string; bundle_created_at: string; candles_through: string } | null };
   jobs_protected: boolean; job_endpoints: { state: 'protected' | 'disabled'; detail: string }; coins: string[];
 };
 

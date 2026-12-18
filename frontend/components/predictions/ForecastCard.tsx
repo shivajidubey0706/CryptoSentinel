@@ -1,7 +1,7 @@
 'use client';
 
 import { Tag } from '@/components/dashboard/Panel';
-import { fmtDate, fmtPct, fmtUsd, toneClass } from '@/lib/format';
+import { fmtDate, fmtDateTime, fmtPct, fmtUsd, toneClass } from '@/lib/format';
 import type { HorizonPrediction } from '@/lib/market';
 import { MODEL_NAMES } from '@/lib/market';
 
@@ -38,13 +38,26 @@ export function SignalBox({ h }: { h: HorizonPrediction }) {
   );
 }
 
+/** Shown whenever a forecast was not made from the newest completed candle. */
+export function StaleForecast({ h }: { h: HorizonPrediction }) {
+  const f = h.forecast;
+  if (!f || (f.status !== 'stale' && !h.problem)) return null;
+  return (
+    <p role="status" className="rounded-lg bg-[rgb(var(--warn-rgb)/0.1)] px-3 py-2 text-[12.5px] leading-5 text-[color:var(--ink-2)]">
+      <strong className="text-[color:var(--warn)]">Stale forecast.</strong>{' '}
+      It was made from the {fmtDate(f.feature_date)} close{f.days_behind > 0 && <>, {f.days_behind} day{f.days_behind === 1 ? '' : 's'} behind the latest completed day ({fmtDate(f.expected_feature_date)})</>}. Do not read it as a view of today&apos;s price.
+      {h.problem && <> {h.problem}</>}
+    </p>
+  );
+}
+
 export function ForecastCard({ h, compact = false }: { h: HorizonPrediction; compact?: boolean }) {
   const title = h.horizon === 1 ? 'Next 1 day' : `Next ${h.horizon} days`;
   if (!h.available || !h.forecast || !h.model) {
     return (
       <div className="panel p-4">
-        <div className="flex items-center justify-between"><span className="text-[13px] font-semibold">{title}</span><Tag tone="warn">No model</Tag></div>
-        <p className="mt-2 text-[13px] text-[color:var(--ink-3)]">{h.reason ?? 'No forecast available.'}</p>
+        <div className="flex items-center justify-between"><span className="text-[13px] font-semibold">{title}</span><Tag tone="warn">{h.available ? 'Unavailable' : 'No model'}</Tag></div>
+        <p className="mt-2 text-[13px] text-[color:var(--ink-3)]">{h.reason ?? h.problem ?? 'No forecast available.'}</p>
       </div>
     );
   }
@@ -55,23 +68,26 @@ export function ForecastCard({ h, compact = false }: { h: HorizonPrediction; com
     <div className="panel flex flex-col gap-3 p-4">
       <div className="flex items-center justify-between gap-2">
         <span className="text-[13px] font-semibold">{title}</span>
-        <Tag tone="model">Model estimate</Tag>
+        {f.status === 'stale' ? <Tag tone="warn">Stale</Tag> : <Tag tone="model">Model estimate</Tag>}
       </div>
+      <StaleForecast h={h} />
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
         <span className={`font-mono text-[26px] font-semibold tnum ${toneClass(f.predicted_return)}`}>{fmtPct(f.predicted_return, 2)}</span>
         <span className="font-mono text-[14px] text-[color:var(--ink-2)] tnum">≈ {fmtUsd(f.predicted_price)}</span>
       </div>
-      <div className="text-[12.5px] leading-5 text-[color:var(--ink-3)]">
-        80% range {fmtPct(f.lower_return, 1)} to {fmtPct(f.upper_return, 1)} ({fmtUsd(f.lower_price)} – {fmtUsd(f.upper_price)}).
-        From the close of {fmtDate(f.feature_date)} ({fmtUsd(f.reference_price)}) to the close of {fmtDate(f.target_date)}, UTC.
-      </div>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[12.5px] leading-5 [&>dd]:text-right [&>dd]:text-[color:var(--ink-2)] [&>dt]:text-[color:var(--ink-3)]">
+        <dt>Reference price</dt><dd><span className="font-mono tnum">{fmtUsd(f.reference_price)}</span> · close of {fmtDate(f.feature_date)}</dd>
+        <dt>Forecast for</dt><dd>close of {fmtDate(f.target_date)}, UTC</dd>
+        <dt>80% range</dt><dd><span className="font-mono tnum">{fmtUsd(f.lower_price)} – {fmtUsd(f.upper_price)}</span> ({fmtPct(f.lower_return, 1)} to {fmtPct(f.upper_return, 1)})</dd>
+        <dt>Model trained</dt><dd>{fmtDateTime(h.model.created_at)}{h.model.trained_through && <> on data to {fmtDate(h.model.trained_through)}</>}</dd>
+      </dl>
       <div className="text-[12.5px] text-[color:var(--ink-2)]">
         Probability of a rise: <span className="font-mono">{fmtPct(f.p_up, 0, false)}</span>
         {f.classifier_is_baseline && <span className="text-[color:var(--ink-3)]"> (historical base rate: no direction model beat it)</span>}
       </div>
       {f.baseline_selected && (
         <p className="rounded-lg bg-[rgb(var(--warn-rgb)/0.08)] px-3 py-2 text-[12.5px] leading-5 text-[color:var(--ink-2)]">
-          <strong>{MODEL_NAMES[f.regressor]} selected.</strong> No machine-learning model beat it on validation data, so this forecast is the baseline itself.
+          <strong>{MODEL_NAMES[f.regressor]} selected.</strong> No machine-learning model beat it by a statistically significant margin on validation data, so this forecast is the baseline itself.
         </p>
       )}
       {!compact && <SignalBox h={h} />}

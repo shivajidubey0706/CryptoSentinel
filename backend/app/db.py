@@ -416,6 +416,8 @@ def init_db() -> None:
                          coingecko_id=excluded.coingecko_id, binance_symbol=excluded.binance_symbol""",
                     (asset.symbol, asset.name, asset.coingecko_id, asset.binance_symbol),
                 )
+            if current == 0:  # shows how old the storage is, i.e. whether the host keeps the disk
+                conn.execute("INSERT OR IGNORE INTO app_state(key, value) VALUES ('database_created_at', ?)", (utc_now(),))
             conn.commit()
             _initialised.add(key)
         finally:

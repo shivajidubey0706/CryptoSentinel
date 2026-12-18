@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+from datetime import date
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
@@ -11,9 +13,11 @@ from app.config import settings
 from app.db import get_conn
 from app.deps import limiter
 from app.routers._util import clean, coin_symbol
+from app.services import market_store, scheduler
 from app.services import price_models as pm
 
 router = APIRouter(prefix="/api/v1", tags=["predictions"])
+log = logging.getLogger("cryptosentinel.predictions")
 
 DISCLAIMER = ("Statistical estimates from historical data, for research and education. Not investment advice. "
               "Crypto prices are volatile; forecasts can be badly wrong.")
@@ -32,17 +36,38 @@ def _stored(symbol: str, h: int, version: str):
             (version, symbol, h)).fetchone()
 
 
-def _latest_prediction(symbol: str, h: int, model: dict) -> dict | None:
-    """Stored prediction for the newest candle day. Inference runs only when
-    new candles have arrived since the last stored prediction; it never
-    retrains."""
+def _latest_prediction(symbol: str, h: int, model: dict) -> tuple[dict | None, str | None]:
+    """(stored prediction for the newest candle day, problem). Inference runs
+    only when new candles have arrived since the last stored prediction; it
+    never retrains. When inference is impossible the last stored prediction is
+    returned with the reason, so one broken model never fails the request."""
     with get_conn() as conn:
         last_day = conn.execute("SELECT MAX(date) AS d FROM ohlcv_daily WHERE symbol=?", (symbol,)).fetchone()["d"]
     row = _stored(symbol, h, model["version"])
     if row is None or (last_day and row["feature_date"] < last_day):
-        pm.predict(symbol, h, store=True)
+        try:
+            pm.predict(symbol, h, store=True)
+        except pm.ModelUnavailable as exc:
+            return (dict(row) if row else None), str(exc)
+        except Exception:  # noqa: BLE001 — logged; visitors get a safe message
+            log.exception("inference failed for %s h=%s", symbol, h)
+            return (dict(row) if row else None), "The forecast could not be computed. The server log has the details."
         row = _stored(symbol, h, model["version"])
-    return dict(row) if row else None
+    return (dict(row) if row else None), None
+
+
+def _currency(feature_date: str) -> dict:
+    """Is this forecast built on the newest candle that should exist by now?"""
+    expected = market_store.expected_candle_day()
+    behind = max(0, (expected - date.fromisoformat(feature_date)).days)
+    return {"status": "stale" if behind else "current", "expected_feature_date": expected.isoformat(), "days_behind": behind}
+
+
+def _ml_return(symbol: str, h: int) -> float | None:
+    try:
+        return (pm.predict(symbol, h, store=False) or {}).get("ml_predicted_return")
+    except pm.ModelUnavailable:
+        return None
 
 
 def signal(metrics: dict, ml_pred: float | None | object = None) -> dict:
@@ -86,14 +111,19 @@ def horizon_payload(symbol: str, h: int) -> dict:
                 "reason": skipped["reason"] if skipped else "No trained model yet. Run: python scripts/pipeline.py train-price-models"}
     metrics = json.loads(model["metrics_json"])
     meta = json.loads(model["metadata_json"])
-    pred = _latest_prediction(symbol, h, model)
+    pred, problem = _latest_prediction(symbol, h, model)
     reg, clf = model["regressor"], model["classifier"]
     with get_conn() as conn:
         hist = [dict(r) for r in conn.execute(
             """SELECT version, created_at, feature_date, target_date, reference_price, predicted_return, lower_return, upper_return,
                       p_up, regressor, realized_return FROM pm_predictions WHERE symbol=? AND horizon=? ORDER BY feature_date DESC LIMIT 60""",
             (symbol, h)).fetchall()]
-    realized = [x for x in hist if x["realized_return"] is not None]
+    # A retrained model may forecast the same day again: count each day once, newest version first.
+    by_day: dict[str, dict] = {}
+    for x in sorted(hist, key=lambda x: x["created_at"], reverse=True):
+        if x["realized_return"] is not None:
+            by_day.setdefault(x["feature_date"], x)
+    realized = list(by_day.values())
     live_track = None
     if realized:
         err = [x["realized_return"] - x["predicted_return"] for x in realized]
@@ -103,6 +133,7 @@ def horizon_payload(symbol: str, h: int) -> dict:
     forecast = None
     if pred:
         forecast = {
+            **_currency(pred["feature_date"]),
             "feature_date": pred["feature_date"], "target_date": pred["target_date"], "created_at": pred["created_at"],
             "reference_price": pred["reference_price"], "predicted_return": pred["predicted_return"],
             "predicted_price": pred["reference_price"] * (1 + pred["predicted_return"]),
@@ -115,10 +146,11 @@ def horizon_payload(symbol: str, h: int) -> dict:
             "reference_note": f"Close of UTC day {pred['feature_date']} (last completed candle). The forecast is for the close of {pred['target_date']}.",
         }
     return {
-        "available": True, "horizon": h,
+        "available": True, "horizon": h, "problem": problem,
         "model": {"version": model["version"], "created_at": model["created_at"], "regressor": reg, "classifier": clf,
                   "regressor_label": pm.LABELS[reg], "classifier_label": pm.LABELS[clf],
-                  "best_ml_regressor": metrics["best_ml_regressor"], "validation_range": meta["validation_range"],
+                  "best_ml_regressor": metrics["best_ml_regressor"], "selection_rule": metrics.get("selection_rule"),
+                  "trained_through": meta.get("train_end_final_fit"), "validation_range": meta["validation_range"],
                   "test_range": meta["test_range"], "history_start": meta["history_start"], "data_source": meta["data_source"]},
         "forecast": forecast,
         "evaluation": {
@@ -129,7 +161,7 @@ def horizon_payload(symbol: str, h: int) -> dict:
             "direction": {"validation": _segment(metrics, clf, "validation", "classification"), "test": _segment(metrics, clf, "test", "classification")},
             "interval": metrics.get("interval"),
         },
-        "signal": signal(metrics, (lambda: (pm.predict(symbol, h, store=False) or {}).get("ml_predicted_return")) if pred else None),
+        "signal": signal(metrics, (lambda: _ml_return(symbol, h)) if pred and not problem else None),
         "history": hist,
         "live_track_record": live_track,
     }
@@ -138,6 +170,7 @@ def horizon_payload(symbol: str, h: int) -> dict:
 @router.get("/predictions")
 @limiter.limit("60/minute")
 def predictions_overview(request: Request):
+    scheduler.catch_up_in_background()
     out = []
     for symbol in settings.coins:
         row = {"symbol": symbol, "name": COIN_REGISTRY[symbol].name, "horizons": {}}
@@ -146,7 +179,7 @@ def predictions_overview(request: Request):
             ev = p.get("evaluation") or {}
             test_rmse = lambda key: ((ev.get(key) or {}).get("test") or {}).get("rmse")  # noqa: E731
             row["horizons"][str(h)] = {
-                "available": p["available"], "reason": p.get("reason"),
+                "available": p["available"], "reason": p.get("reason") or p.get("problem"),
                 "forecast": p.get("forecast"), "signal_status": (p.get("signal") or {}).get("status"),
                 "regressor": (p.get("model") or {}).get("regressor"),
                 "test_rmse": test_rmse("selected_regressor"),
@@ -160,6 +193,7 @@ def predictions_overview(request: Request):
 @limiter.limit("60/minute")
 def prediction_detail(request: Request, symbol: str):
     symbol = coin_symbol(symbol)
+    scheduler.catch_up_in_background()
     return clean({"symbol": symbol, "name": COIN_REGISTRY[symbol].name,
                   "horizons": {str(h): horizon_payload(symbol, h) for h in settings.pm_horizons},
                   "disclaimer": DISCLAIMER})

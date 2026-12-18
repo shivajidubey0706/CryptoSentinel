@@ -63,6 +63,21 @@ def last_completed_day() -> date:
     return datetime.now(timezone.utc).date() - timedelta(days=1)
 
 
+def expected_candle_day(now: datetime | None = None) -> date:
+    """Newest UTC day whose candle should be stored by now: yesterday, or the
+    day before until the daily refresh time has passed."""
+    now = now or datetime.now(timezone.utc)
+    hh, mm = (int(x) for x in settings.daily_refresh_utc.split(":"))
+    return now.date() - timedelta(days=1 if (now.hour, now.minute) >= (hh, mm) else 2)
+
+
+def coins_behind(now: datetime | None = None) -> list[str]:
+    expected = expected_candle_day(now).isoformat()
+    with get_conn() as conn:
+        last = {r["symbol"]: r["d"] for r in conn.execute("SELECT symbol, MAX(date) AS d FROM ohlcv_daily GROUP BY symbol").fetchall()}
+    return [s for s in settings.coins if last.get(s, "") < expected]
+
+
 # ── Candles ────────────────────────────────────────────────────────────────
 
 def store_candles(symbol: str, provider: str, candles: list[dict]) -> tuple[int, int]:
@@ -104,7 +119,9 @@ def update_candles(symbols: list[str] | None = None, trigger: str = "cli", job: 
     in order; each starts from the day after its own last stored candle
     (minus a small overlap, so a late correction is picked up) or from
     BACKFILL_START. A fallback provider only fills days after the newest
-    candle from any provider, so it never overwrites the primary series."""
+    candle from any provider, so it never overwrites the primary series.
+    A provider that answers without the newest completed day (a delisted or
+    halted pair, a late candle) does not count as success: the next is tried."""
     with job_lock("candles"), JobRun(job, trigger) as run:
         end = last_completed_day()
         for symbol in symbols or list(settings.coins):
@@ -128,10 +145,14 @@ def update_candles(symbols: list[str] | None = None, trigger: str = "cli", job: 
                     ins, upd = store_candles(symbol, provider, candles)
                     run.n_inserted += ins
                     run.n_updated += upd
-                    coin_report.update({"provider": provider, "status": "ok", "fetched": len(candles), "inserted": ins,
-                                        "updated": upd, "rejected": rejected, "from": start.isoformat(),
-                                        "last_date": candles[-1]["date"] if candles else (own_last.isoformat() if own_last else None)})
-                    break
+                    newest = _last_date(symbol)
+                    current = bool(newest and newest >= end)
+                    coin_report.update({"provider": provider, "status": "ok" if current else "behind", "fetched": len(candles),
+                                        "inserted": ins, "updated": upd, "rejected": rejected, "from": start.isoformat(),
+                                        "last_date": newest.isoformat() if newest else None})
+                    if current:
+                        break
+                    coin_report["errors"].append(f"{provider}: no valid candle for {end.isoformat()}")
                 except Exception as exc:  # noqa: BLE001 — record and try the next provider
                     coin_report["errors"].append(f"{provider}: {exc}")
                     log.warning("candle update failed for %s via %s: %s", symbol, provider, exc)
@@ -139,9 +160,12 @@ def update_candles(symbols: list[str] | None = None, trigger: str = "cli", job: 
                 coin_report["status"] = "failed"
             run.details[symbol] = coin_report
         failed = [s for s, r in run.details.items() if r["status"] == "failed"]
-        if failed:
+        behind = [s for s, r in run.details.items() if r["status"] == "behind"]
+        if failed or behind:
             run.status = "error" if len(failed) == len(run.details) else "partial"
-            run.error = f"no provider succeeded for: {', '.join(failed)}"
+            run.error = "; ".join(filter(None, [
+                f"no provider succeeded for: {', '.join(failed)}" if failed else "",
+                f"no provider had the candle of {end.isoformat()} for: {', '.join(behind)}" if behind else ""]))
         return {"job_id": run.id, "status": run.status, "inserted": run.n_inserted, "updated": run.n_updated, "coins": run.details}
 
 

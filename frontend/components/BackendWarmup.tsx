@@ -48,6 +48,7 @@ export default function BackendWarmup() {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 10000);
         const res = await fetch(WARMUP_URL, { cache: 'no-store', signal: controller.signal });
+        await res.text(); // read the body, or the browser keeps this connection open
         clearTimeout(timeout);
         if (cancelled) return;
         if (!COLD_STATUSES.has(res.status)) {
