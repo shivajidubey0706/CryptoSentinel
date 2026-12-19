@@ -222,9 +222,7 @@ def refresh_tickers(trigger: str = "cli", max_wait: float = 60.0) -> dict:
             errors = []
             try:
                 with provider_call("binance"):
-                    got = providers.fetch_binance_tickers(wanted, max_wait=max_wait)
-                for t in got:
-                    t["provider"] = "binance"
+                    got = [{**t, "provider": "binance"} for t in providers.fetch_binance_tickers(wanted, max_wait=max_wait)]
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"binance: {exc}")
             missing = [s for s in wanted if s not in {t["symbol"] for t in got}]

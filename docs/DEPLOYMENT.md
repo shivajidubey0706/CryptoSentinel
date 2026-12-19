@@ -58,7 +58,8 @@ The browser only ever talks to the frontend's own origin, so the session cookie 
 
 **SQLite itself is suitable** for this app: one process, small writes, WAL mode, a 30 s busy timeout. The problem is only a host that deletes the file. Two ways to fix it:
 
-- **Recommended: a disk.** Move the Render service to a paid instance and attach a 1 GB disk at `/app/data` (this is what `render.yaml` describes), then set `SCHEDULER_ENABLED=true`. No code change.
+- **Free option: PostgreSQL on Neon.** Set `DATABASE_URL` in Render; accounts, watchlists and collected data then survive restarts. Steps, limits and rollback: [DATABASE_MIGRATION.md](DATABASE_MIGRATION.md).
+- **Paid option: a disk.** Move the Render service to a paid instance and attach a 1 GB disk at `/app/data` (this is what `render.yaml` describes), then set `SCHEDULER_ENABLED=true`. No code change.
 - **Managed PostgreSQL**, if the backend must stay on a free instance. Only `users`, `sessions`, `password_resets`, `watchlist` and `user_preferences` need it, because everything else can be rebuilt. Plan: add a `DATABASE_URL` setting and a small repository layer for those five tables (`services/auth.py`, `routers/account.py`), create them in PostgreSQL, copy existing rows, and switch reads over once the row counts match. Not implemented; nothing was migrated.
 
 The status page shows when the database file was created. If that date keeps moving, the disk is not being kept.
@@ -109,6 +110,7 @@ Required production environment (`backend/.env.example` documents everything):
 | `PROXY_SHARED_SECRET` | Random string, same as the frontend's |
 | `SCHEDULER_ENABLED` | `true` on an always-on host; otherwise `false` + cron (section 5) |
 | `AUTO_CATCH_UP` | `true` (default): restore the seed bundle and run an overdue refresh at start-up or on a page view |
+| `DATABASE_URL` | Secret. PostgreSQL connection string (Neon, pooled). Set it only in Render, never in Git, GitHub or Vercel |
 | `DATA_MODE` | `live` (default) or `sample` (no fetching for the sentiment study) |
 | `NEWS_SOURCES` | `rss,gdelt` (default, no keys). Add `cryptopanic_api` or `reddit` with their keys |
 | `COINGECKO_API_KEY` | Free Demo key. Needed in practice on shared hosts, where anonymous calls get HTTP 429 |
