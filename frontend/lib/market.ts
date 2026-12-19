@@ -74,7 +74,7 @@ export type Forecast = {
   status: 'current' | 'stale'; expected_feature_date: string; days_behind: number;
   feature_date: string; target_date: string; created_at: string; reference_price: number; predicted_return: number; predicted_price: number;
   lower_return: number; upper_return: number; lower_price: number; upper_price: number; p_up: number;
-  regressor: string; classifier: string; baseline_selected: boolean; classifier_is_baseline: boolean; interval_note: string; reference_note: string;
+  regressor: string; classifier: string; baseline_selected: boolean; classifier_is_baseline: boolean; constant_forecast?: boolean; status_note?: string; direction_agrees?: boolean | null; interval_note: string; reference_note: string;
 };
 export type SignalInfo = {
   status: 'no_supported_signal' | 'research_signal'; stance?: 'model_favours_holding' | 'model_favours_cash'; message: string;
@@ -83,7 +83,7 @@ export type SignalInfo = {
 };
 export type PredictionHistory = {
   version: string; created_at: string; feature_date: string; target_date: string; reference_price: number; predicted_return: number;
-  lower_return: number; upper_return: number; p_up: number; regressor: string; realized_return: number | null;
+  lower_return: number; upper_return: number; p_up: number; regressor: string; realized_return: number | null; made_before_outcome?: boolean;
 };
 export type HorizonPrediction = {
   available: boolean; horizon: number; reason?: string; problem?: string | null;
@@ -95,7 +95,7 @@ export type HorizonPrediction = {
     no_change_baseline: { validation: RegMetrics | null; test: RegMetrics | null };
     best_ml: { name: string; validation: RegMetrics | null; test: RegMetrics | null };
     direction: { validation: ClfMetrics | null; test: ClfMetrics | null };
-    interval: { level: number; lower_resid: number; upper_resid: number; test_coverage?: number } | null;
+    interval: { level: number; lower_resid: number; upper_resid: number; test_coverage?: number; live_test_coverage?: number | null } | null;
   };
   signal?: SignalInfo;
   history?: PredictionHistory[];
@@ -113,7 +113,7 @@ export type ModelSummary = {
   test_range: [string, string]; validation_range: [string, string];
   rmse: Record<'validation' | 'test', Record<string, number | null>>;
   direction_acc_test: number | null; up_share_test: number | null; brier_test: number | null; brier_base_rate_test: number | null;
-  interval_coverage_test: number | null; dm_p_test: number | null; dm_stat_test: number | null; beats_zero_on_validation: boolean;
+  interval_coverage_test: number | null; live_interval_coverage_test?: number | null; dm_p_test: number | null; dm_stat_test: number | null; beats_zero_on_validation: boolean;
 };
 export type ModelsResponse = { models: ModelSummary[]; skipped: { symbol: string; horizon: number; reason: string }[]; labels: Record<string, string>; code_version: string };
 

@@ -31,7 +31,7 @@ export function ForecastChart({ symbol, horizons }: { symbol: string; horizons: 
     <div>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <p className="text-[12.5px] text-[color:var(--ink-3)]">
-          {LOOKBACK} days of completed UTC closes, then the {h.horizon}-day forecast made from the {fmtDate(f.feature_date)} close.
+          {LOOKBACK} days of completed UTC closes, then the {h.horizon}-day range and forecast made from the {fmtDate(f.feature_date)} close.
         </p>
         {options.length > 1 && (
           <div className="seg" role="group" aria-label="Forecast horizon">
@@ -55,7 +55,7 @@ function Plot({ rows, h }: { rows: HistoryResponse['rows']; h: HorizonPrediction
   const d0 = pts[0]?.day ?? toDay(f.feature_date) - LOOKBACK;
   const dRef = toDay(f.feature_date), dTgt = toDay(f.target_date);
   const lo = Math.min(...pts.map(p => p.close), f.lower_price), hi = Math.max(...pts.map(p => p.close), f.upper_price);
-  const pad = (hi - lo) * 0.08 || hi * 0.02;
+  const pad = (hi - lo) * 0.1 || hi * 0.02;
   const y0 = lo - pad, y1 = hi + pad;
   const x = (d: number) => padL + ((d - d0) / Math.max(1, dTgt - d0)) * (W - padL - padR);
   const y = (v: number) => padT + (1 - (v - y0) / (y1 - y0)) * (H - padT - padB);
@@ -70,7 +70,7 @@ function Plot({ rows, h }: { rows: HistoryResponse['rows']; h: HorizonPrediction
 
   const read = (i: number | null) => {
     if (i == null) return null;
-    if (i >= pts.length) return { x: x(dTgt), y: y(f.predicted_price), lines: [`${fmtDate(f.target_date)} · forecast`, `Central: ${fmtUsd(f.predicted_price)} (${fmtPct(f.predicted_return)})`, `80% range: ${fmtUsd(f.lower_price)} – ${fmtUsd(f.upper_price)}`] };
+    if (i >= pts.length) return { x: x(dTgt), y: y(f.predicted_price), lines: [`${fmtDate(f.target_date)} · forecast`, `80% range: ${fmtUsd(f.lower_price)} – ${fmtUsd(f.upper_price)}`, `Forecast: ${fmtUsd(f.predicted_price)} (${fmtPct(f.predicted_return)})`] };
     const p = pts[i];
     const prev = pts[i - 1];
     return { x: x(p.day), y: y(p.close), lines: [`${fmtDate(p.date)} · observed close`, fmtUsd(p.close), ...(prev ? [`Day change ${fmtPct(p.close / prev.close - 1)}`] : [])] };
@@ -116,9 +116,14 @@ function Plot({ rows, h }: { rows: HistoryResponse['rows']; h: HorizonPrediction
           <line x1={x(dRef)} x2={x(dRef)} y1={padT} y2={H - padB} stroke="rgb(var(--fg-rgb)/0.25)" strokeDasharray="3 4" />
           <g className="forecast-in">
             <rect x={x(dRef)} y={padT} width={Math.max(0, x(dTgt) - x(dRef))} height={H - padT - padB} fill="rgb(var(--series-2-rgb)/0.05)" />
-            <polygon points={`${x(dRef)},${y(f.reference_price)} ${x(dTgt)},${y(f.upper_price)} ${x(dTgt)},${y(f.lower_price)}`} fill="rgb(var(--series-2-rgb)/0.2)" stroke="rgb(var(--series-2-rgb)/0.5)" strokeWidth={1} />
+            <polygon points={`${x(dRef)},${y(f.reference_price)} ${x(dTgt)},${y(f.upper_price)} ${x(dTgt)},${y(f.lower_price)}`} fill="rgb(var(--series-2-rgb)/0.38)" stroke="var(--series-2)" strokeWidth={1.5} />
             <line x1={x(dRef)} y1={y(f.reference_price)} x2={x(dTgt)} y2={y(f.predicted_price)} stroke="var(--series-2)" strokeWidth={2} strokeDasharray="6 4" />
             <circle cx={x(dTgt)} cy={y(f.predicted_price)} r={4.5} fill="var(--surface)" stroke="var(--series-2)" strokeWidth={2} />
+            {/* halo keeps the labels readable over the price line */}
+            <g fontSize="12" fontWeight="600" textAnchor="end" fill="var(--fg)" stroke="var(--surface)" strokeWidth={3} paintOrder="stroke">
+              <text x={W - padR} y={Math.max(padT + 8, y(f.upper_price) - 7)}>{fmtUsd(f.upper_price)}</text>
+              <text x={W - padR} y={Math.min(H - padB - 3, y(f.lower_price) + 15)}>{fmtUsd(f.lower_price)}</text>
+            </g>
           </g>
           <circle cx={x(dRef)} cy={y(f.reference_price)} r={3.5} fill="var(--series-1)" />
 
@@ -141,8 +146,8 @@ function Plot({ rows, h }: { rows: HistoryResponse['rows']; h: HorizonPrediction
       </div>
       <figcaption className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-[color:var(--ink-3)]">
         <span className="inline-flex items-center gap-1.5"><span className="legend-swatch" style={{ background: 'var(--series-1)' }} />Observed close ({sources || 'exchange'}, UTC days)</span>
-        <span className="inline-flex items-center gap-1.5"><span className="legend-swatch" style={{ background: 'var(--series-2)' }} />Model forecast ({h.model?.regressor_label})</span>
-        <span className="inline-flex items-center gap-1.5"><span className="legend-dot" style={{ background: 'rgb(var(--series-2-rgb)/0.35)' }} />80% range (empirical)</span>
+        <span className="inline-flex items-center gap-1.5"><span className="legend-swatch" style={{ background: 'var(--series-2)' }} />Forecast ({h.model?.regressor_label})</span>
+        <span className="inline-flex items-center gap-1.5"><span className="legend-dot" style={{ background: 'rgb(var(--series-2-rgb)/0.55)' }} />80% range (from recent errors, not a guarantee)</span>
       </figcaption>
       <p className="sr-only">{summary}</p>
     </figure>

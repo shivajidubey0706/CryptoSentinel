@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import date
+from datetime import date, timedelta
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
@@ -63,6 +63,18 @@ def _currency(feature_date: str) -> dict:
     return {"status": "stale" if behind else "current", "expected_feature_date": expected.isoformat(), "days_behind": behind}
 
 
+def _explain(ret: float, p_up: float | None, reg: str) -> dict:
+    constant = reg in pm.BASELINES
+    return {
+        "constant_forecast": constant,
+        "status_note": "'current' means the newest completed candle was available."
+                       + (" The selected model is a baseline, so the predicted return stays the same until the next retraining;"
+                          " only the reference price moves with the market." if constant else ""),
+        # None when the forecast is exactly 0%: it states no direction
+        "direction_agrees": None if ret == 0 or p_up is None else (ret > 0) == (p_up >= 0.5),
+    }
+
+
 def _ml_return(symbol: str, h: int) -> float | None:
     try:
         return (pm.predict(symbol, h, store=False) or {}).get("ml_predicted_return")
@@ -72,21 +84,24 @@ def _ml_return(symbol: str, h: int) -> float | None:
 
 def signal(metrics: dict, ml_pred: float | None | object = None) -> dict:
     """A stance is shown only when the evidence supports it: the best ML
-    model must beat no-change on validation, be significantly more accurate
-    than no-change on the untouched test period (Diebold–Mariano p < 0.05),
-    and its cost-aware backtest must beat buy-and-hold on the test period."""
+    model must be significantly more accurate than no-change on validation and
+    again on the test period (Diebold–Mariano p < 0.05), and its cost-aware
+    backtest must beat both buy-and-hold and holding cash on the test period.
+    Metrics stored before pm-1.2.0 lack the validation test and do not pass."""
     dm = metrics.get("dm_best_ml_vs_zero_test") or {}
     bt = (metrics.get("backtest") or {}).get("test") or {}
     checks = {
-        "beats_no_change_on_validation": bool(metrics.get("beats_zero_on_validation")),
-        "significant_on_test": bool(dm.get("p_value") is not None and dm["p_value"] < 0.05 and (dm.get("stat") or 0) < 0),
+        "beats_no_change_on_validation": pm.significantly_better(metrics.get("dm_best_ml_vs_zero_validation")),
+        "significant_on_test": pm.significantly_better(dm),
         "backtest_beats_buy_and_hold_on_test": bool(
             bt and bt["strategy"].get("sharpe") is not None and bt["buy_and_hold"].get("sharpe") is not None
             and bt["strategy"]["sharpe"] > bt["buy_and_hold"]["sharpe"] and bt["strategy"]["total_return"] > bt["buy_and_hold"]["total_return"]),
+        # losing less than a falling coin is not enough: doing nothing earns 0%
+        "backtest_beats_cash_on_test": bool(bt and bt["strategy"]["total_return"] > 0),
     }
     cost = 2 * (settings.fee_bps + settings.slippage_bps) / 10_000
     base = {"checks": checks, "round_trip_cost": cost, "dm_test": dm or None,
-            "method": "Stance shown only if all three checks pass. Uses the best non-baseline regressor; "
+            "method": "Stance shown only if every check passes. Uses the best non-baseline regressor; "
                       "fees and slippage are included in the backtest."}
     if callable(ml_pred) and all(checks.values()):
         ml_pred = ml_pred()  # only computed when the evidence could support a stance
@@ -118,12 +133,15 @@ def horizon_payload(symbol: str, h: int) -> dict:
             """SELECT version, created_at, feature_date, target_date, reference_price, predicted_return, lower_return, upper_return,
                       p_up, regressor, realized_return FROM pm_predictions WHERE symbol=? AND horizon=? ORDER BY feature_date DESC LIMIT 60""",
             (symbol, h)).fetchall()]
-    # A retrained model may forecast the same day again: count each day once, newest version first.
+    # A retrained model may forecast the same day again: show and count each day once, newest version first.
     by_day: dict[str, dict] = {}
     for x in sorted(hist, key=lambda x: x["created_at"], reverse=True):
-        if x["realized_return"] is not None:
-            by_day.setdefault(x["feature_date"], x)
-    realized = list(by_day.values())
+        by_day.setdefault(x["feature_date"], x)
+    for x in by_day.values():
+        # after downtime a forecast can be stored when its outcome is already known
+        x["made_before_outcome"] = x["created_at"][:10] <= x["target_date"]
+    hist = sorted(by_day.values(), key=lambda x: x["feature_date"], reverse=True)
+    realized = [x for x in hist if x["realized_return"] is not None and x["made_before_outcome"]]
     live_track = None
     if realized:
         err = [x["realized_return"] - x["predicted_return"] for x in realized]
@@ -142,6 +160,7 @@ def horizon_payload(symbol: str, h: int) -> dict:
             "upper_price": pred["reference_price"] * (1 + pred["upper_return"]),
             "p_up": pred["p_up"], "regressor": reg, "classifier": clf,
             "baseline_selected": reg in pm.BASELINES, "classifier_is_baseline": clf in pm.BASELINES,
+            **_explain(pred["predicted_return"], pred["p_up"], reg),
             "interval_note": "80% range from the model's recent out-of-sample errors (empirical, not guaranteed).",
             "reference_note": f"Close of UTC day {pred['feature_date']} (last completed candle). The forecast is for the close of {pred['target_date']}.",
         }
@@ -221,9 +240,11 @@ def price_models_list():
             "brier_test": (m["classification"][r["classifier"]].get("test") or {}).get("brier"),
             "brier_base_rate_test": (m["classification"]["base_rate"].get("test") or {}).get("brier"),
             "interval_coverage_test": (m.get("interval") or {}).get("test_coverage"),
+            "live_interval_coverage_test": (m.get("interval") or {}).get("live_test_coverage"),
             "dm_p_test": (m.get("dm_best_ml_vs_zero_test") or {}).get("p_value"),
             "dm_stat_test": (m.get("dm_best_ml_vs_zero_test") or {}).get("stat"),
-            "beats_zero_on_validation": m.get("beats_zero_on_validation"),
+            "dm_p_validation": (m.get("dm_best_ml_vs_zero_validation") or {}).get("p_value"),
+            "beats_zero_on_validation": pm.significantly_better(m.get("dm_best_ml_vs_zero_validation")),
         })
     models.sort(key=lambda x: (settings.coins.index(x["symbol"]) if x["symbol"] in settings.coins else 99, x["horizon"]))
     return clean({"models": models, "skipped": [dict(s) for s in skipped], "labels": pm.LABELS, "code_version": pm.CODE_VERSION})
@@ -252,5 +273,6 @@ def price_model_oos(symbol: str, horizon: int = 1, segment: str | None = Query(N
     with get_conn() as conn:
         rows = conn.execute(q + " ORDER BY date", params).fetchall()
     return clean({"symbol": symbol, "horizon": horizon, "version": model["version"], "regressor": model["regressor"],
-                  "rows": [{"date": r["date"], "segment": r["segment"], "actual": r["y_true"], **json.loads(r["preds_json"])} for r in rows],
-                  "note": "Each prediction was made by a model trained only on data available before that date."})
+                  "rows": [{"date": r["date"], "target_date": (date.fromisoformat(r["date"]) + timedelta(days=horizon)).isoformat(), "segment": r["segment"], "actual": r["y_true"], **json.loads(r["preds_json"])} for r in rows],
+                  "note": "`date` is the last day whose candle the forecast used; `target_date` is the day it is for. `actual` is the return from "
+                          "the close of `date` to the close of `target_date`. Each prediction was made by a model trained only on outcomes known by `date`."})

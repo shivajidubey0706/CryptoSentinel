@@ -171,7 +171,7 @@ def summarise(bt: pd.DataFrame, horizon: int) -> dict:
                     summary["ablation"][seg][f"{with_sent}_vs_{without}:{regime_name}"] = r
     if "validation" in wide_err.index.get_level_values(0):
         val = wide_err.loc["validation"].dropna()
-        summary["selected_model"], summary["selection"] = select({n: val[n].to_numpy() for n in val}, horizon)
+        summary["selected_model"], summary["selection"] = select({n: val[n].to_numpy() for n in val}, horizon, any_baseline=True)
         ml = summary["selection"]["best_ml"]
         if "test" in wide_err.index.get_level_values(0):
             w = wide_err.loc["test"].dropna()

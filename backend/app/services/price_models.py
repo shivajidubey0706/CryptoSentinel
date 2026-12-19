@@ -26,10 +26,11 @@ Evaluation (no shuffling anywhere)
        training rows only.
        Validation rows whose h-day target reaches into the test period are
        dropped too (purge), so selection never sees a test-period price.
-    4. Model selection uses validation predictions only. The best baseline is
-       the default; a machine-learning model replaces it only when its
-       validation loss is lower AND the difference is significant
-       (Diebold–Mariano, p < SELECTION_ALPHA). Test predictions come from the
+    4. Model selection uses validation predictions only. The default is "no
+       change" (and the base rate for direction). The historical mean, or a
+       machine-learning model, replaces it only when its validation loss is
+       lower AND the difference is significant (Diebold–Mariano,
+       p < SELECTION_ALPHA). Test predictions come from the
        same walk-forward but never influence any choice.
     5. The 80% interval uses the selected regressor's validation residual
        quantiles; its coverage is then measured on the test period.
@@ -54,6 +55,7 @@ from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostin
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression, RidgeCV
 from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
+from sklearn.model_selection import TimeSeriesSplit
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -67,7 +69,7 @@ from app.services.market_store import candles
 
 log = logging.getLogger("cryptosentinel.price_models")
 
-CODE_VERSION = "pm-1.1.0"
+CODE_VERSION = "pm-1.2.0"
 SELECTION_ALPHA = 0.05   # an ML model must beat the best baseline this convincingly on validation
 ARTIFACT_DIR = BACKEND_DIR / "data" / "models" / "price"
 
@@ -83,6 +85,8 @@ REQUIRED = ["r_1", "r_lag2", "mom_30", "vol_30"]   # rows missing these are stil
 REGRESSORS = ["zero", "hist_mean", "ridge", "hgb"]
 CLASSIFIERS = ["base_rate", "logit", "hgb_clf"]
 BASELINES = {"zero", "hist_mean", "base_rate"}
+DEFAULTS = ("zero", "base_rate")   # used unless something else is significantly better
+INTERVAL_DAYS = 365      # the live 80% range uses this many recent out-of-sample errors
 LABELS = {
     "zero": "No-change baseline (predicts 0%)",
     "hist_mean": "Historical-mean baseline",
@@ -165,36 +169,48 @@ def _linear(model) -> Pipeline:
                      ("scale", StandardScaler()), ("model", model)])
 
 
-def make_regressor(name: str, seed: int):
+def _boosting_params(horizon: int) -> dict:
+    """Neighbouring h-day targets share h-1 days, so 40 rows of 7-day targets
+    hold only about 6 independent outcomes. Longer horizons therefore get
+    larger leaves and fewer, shallower trees."""
+    if horizon == 1:
+        return {"max_iter": 150, "learning_rate": 0.03, "max_depth": 3, "min_samples_leaf": 40, "l2_regularization": 1.0}
+    return {"max_iter": 50, "learning_rate": 0.03, "max_depth": 2, "min_samples_leaf": 200, "l2_regularization": 10.0}
+
+
+def make_regressor(name: str, seed: int, horizon: int = 1):
     if name == "ridge":
-        return _linear(RidgeCV(alphas=np.logspace(-1, 4, 30)))
+        if horizon == 1:
+            return _linear(RidgeCV(alphas=np.logspace(-1, 4, 30)))
+        # RidgeCV's default leaves out one row at a time. With overlapping targets the
+        # neighbouring rows still contain the answer, so it picks far too little
+        # shrinkage. Time-ordered folds with a gap of h rows remove that leak.
+        return _linear(RidgeCV(alphas=np.logspace(-1, 6, 15), cv=TimeSeriesSplit(n_splits=5, gap=horizon)))
     if name == "hgb":
-        return HistGradientBoostingRegressor(max_iter=150, learning_rate=0.03, max_depth=3, min_samples_leaf=40,
-                                             l2_regularization=1.0, random_state=seed)
+        return HistGradientBoostingRegressor(**_boosting_params(horizon), random_state=seed)
     raise ValueError(name)
 
 
-def make_classifier(name: str, seed: int):
+def make_classifier(name: str, seed: int, horizon: int = 1):
     if name == "logit":
         return _linear(LogisticRegression(C=0.05, max_iter=2000, random_state=seed))
     if name == "hgb_clf":
-        return HistGradientBoostingClassifier(max_iter=150, learning_rate=0.03, max_depth=3, min_samples_leaf=40,
-                                              l2_regularization=1.0, random_state=seed)
+        return HistGradientBoostingClassifier(**_boosting_params(horizon), random_state=seed)
     raise ValueError(name)
 
 
-def _fit_reg(name: str, X: pd.DataFrame, y: pd.Series, seed: int):
+def _fit_reg(name: str, X: pd.DataFrame, y: pd.Series, seed: int, horizon: int = 1):
     if name == "zero":
         return ("const", 0.0)
     if name == "hist_mean":
         return ("const", float(y.mean()))
-    return make_regressor(name, seed).fit(X, y)
+    return make_regressor(name, seed, horizon).fit(X, y)
 
 
-def _fit_clf(name: str, X: pd.DataFrame, y: pd.Series, seed: int):
+def _fit_clf(name: str, X: pd.DataFrame, y: pd.Series, seed: int, horizon: int = 1):
     if name == "base_rate" or y.nunique() < 2:
         return ("const", float(y.mean()))
-    return make_classifier(name, seed).fit(X, y)
+    return make_classifier(name, seed, horizon).fit(X, y)
 
 
 def _predict_reg(model, X: pd.DataFrame) -> np.ndarray:
@@ -240,9 +256,9 @@ def walk_forward(data: pd.DataFrame, cols: list[str], horizon: int, seed: int) -
             yb = (y > 0).astype(int)
             preds = {}
             for name in REGRESSORS:
-                preds[name] = _predict_reg(_fit_reg(name, X, y, seed), test[cols])
+                preds[name] = _predict_reg(_fit_reg(name, X, y, seed, horizon), test[cols])
             for name in CLASSIFIERS:
-                preds[f"p_up:{name}"] = _predict_proba(_fit_clf(name, X, yb, seed), test[cols])
+                preds[f"p_up:{name}"] = _predict_proba(_fit_clf(name, X, yb, seed, horizon), test[cols])
             for i, d in enumerate(test.index):
                 row = {"date": d, "y_true": float(test[target].iloc[i]), "train_mean": float(y.mean())}
                 row.update({k: float(v[i]) for k, v in preds.items()})
@@ -295,15 +311,50 @@ def _price_mape(y: np.ndarray, pred: np.ndarray) -> float:
     return float(np.mean(np.abs(pred - y) / (1 + y)))
 
 
-def select(losses: dict[str, np.ndarray], horizon: int) -> tuple[str, dict]:
+def select(losses: dict[str, np.ndarray], horizon: int, any_baseline: bool = False) -> tuple[str, dict]:
     """Picks a model from per-model validation ERRORS (squared-error loss).
-    The best baseline wins unless the best ML model is significantly better."""
+    The simplest forecast ("no change" / base rate) is the default. Another
+    baseline replaces it only when significantly better, and the best ML model
+    must then significantly beat that baseline.
+
+    `any_baseline` takes the baseline with the lowest loss without that test;
+    the separate sentiment study (forecasting.py) still works this way."""
     mse = {n: float(np.mean(e**2)) for n, e in losses.items()}
-    base = min((n for n in mse if n in BASELINES), key=mse.get)
+    base = next(n for n in DEFAULTS if n in mse)
+    others = {}
+    for n in (n for n in mse if n in BASELINES and n != base):
+        others[n] = diebold_mariano(losses[n], losses[base], horizon)
+    better = [n for n, d in others.items() if significantly_better(d)]
+    if any_baseline:
+        base = min((n for n in mse if n in BASELINES), key=mse.get)
+    elif better:
+        base = min(better, key=mse.get)
     ml = min((n for n in mse if n not in BASELINES), key=mse.get)
     dm = diebold_mariano(losses[ml], losses[base], horizon)
-    wins = mse[ml] < mse[base] and dm["p_value"] is not None and dm["p_value"] < SELECTION_ALPHA
-    return (ml if wins else base), {"best_baseline": base, "best_ml": ml, "dm_validation": dm, "ml_selected": bool(wins)}
+    wins = significantly_better(dm)
+    return (ml if wins else base), {"best_baseline": base, "best_ml": ml, "dm_validation": dm, "ml_selected": wins,
+                                    "dm_other_baselines": others}
+
+
+def significantly_better(dm: dict | None) -> bool:
+    """True when a Diebold–Mariano result says forecast A has lower loss than
+    forecast B and the difference is significant. Missing evidence is a no."""
+    return bool(dm and dm.get("p_value") is not None and dm["p_value"] < SELECTION_ALPHA and (dm.get("stat") or 0) < 0)
+
+
+def live_style_coverage(bt: pd.DataFrame, model: str, horizon: int) -> float | None:
+    """Test coverage of the range visitors actually see. For each test day the
+    range comes from the last INTERVAL_DAYS errors whose outcome was already
+    known that day, exactly like a live forecast."""
+    g = bt.sort_values("date")
+    err = pd.Series((g["y_true"] - g[model]).to_numpy(), index=pd.DatetimeIndex(g["date"]))
+    inside = []
+    for day, e in err[g["segment"].to_numpy() == "test"].items():
+        known = err[:day - pd.Timedelta(days=horizon)].tail(INTERVAL_DAYS)
+        if len(known) >= 60:
+            lo, hi = np.quantile(known, [0.1, 0.9])
+            inside.append(lo <= e <= hi)
+    return float(np.mean(inside)) if inside else None
 
 
 def backtest(bt: pd.DataFrame, model: str) -> dict:
@@ -363,9 +414,12 @@ def summarise(bt: pd.DataFrame, horizon: int) -> dict:
     best_ml = reg_why["best_ml"]
     s.update({"selected_regressor": reg, "selected_classifier": clf, "best_ml_regressor": best_ml,
               "selection": {"regression": reg_why, "direction": clf_why, "alpha": SELECTION_ALPHA},
-              "selection_rule": "best baseline, unless an ML model has lower validation loss (squared error / Brier) and "
-                                f"the difference is significant (Diebold–Mariano p < {SELECTION_ALPHA})",
-              "beats_zero_on_validation": val_rmse[best_ml] < val_rmse["zero"]})
+              "selection_rule": "no change (base rate for direction), unless the historical mean or an ML model has lower validation loss "
+                                f"(squared error / Brier) and the difference is significant (Diebold–Mariano p < {SELECTION_ALPHA})"})
+    # A lower error alone can be luck, so "beats" means significantly better.
+    dm_val = diebold_mariano((v["y_true"] - v[best_ml]).to_numpy(), v["y_true"].to_numpy(), horizon)
+    s.update({"dm_best_ml_vs_zero_validation": dm_val, "beats_zero_on_validation": significantly_better(dm_val),
+              "lower_error_than_zero_on_validation": val_rmse[best_ml] < val_rmse["zero"]})
 
     # Interval from validation residuals of the selected regressor, coverage measured on test.
     val = bt[bt["segment"] == "validation"]
@@ -376,6 +430,7 @@ def summarise(bt: pd.DataFrame, horizon: int) -> dict:
     if len(test):
         inside = (test["y_true"] >= test[reg] + lo) & (test["y_true"] <= test[reg] + hi)
         s["interval"]["test_coverage"] = float(inside.mean())
+        s["interval"]["live_test_coverage"] = live_style_coverage(bt, reg, horizon)
 
     # Is the best ML model significantly different from no-change on test?
     if len(test) >= 30:
@@ -447,10 +502,10 @@ def _train_one(version: str, symbol: str, h: int, data: pd.DataFrame, cols: list
     labelled = data.dropna(subset=REQUIRED + [target])
     X, y = labelled[cols], labelled[target]
     reg_name, clf_name, ml_name = summ["selected_regressor"], summ["selected_classifier"], summ["best_ml_regressor"]
-    reg = _fit_reg(reg_name, X, y, seed)
-    clf = _fit_clf(clf_name, X, (y > 0).astype(int), seed)
-    ml = reg if ml_name == reg_name else _fit_reg(ml_name, X, y, seed)
-    recent = bt.sort_values("date").tail(365)
+    reg = _fit_reg(reg_name, X, y, seed, h)
+    clf = _fit_clf(clf_name, X, (y > 0).astype(int), seed, h)
+    ml = reg if ml_name == reg_name else _fit_reg(ml_name, X, y, seed, h)
+    recent = bt.sort_values("date").tail(INTERVAL_DAYS)
     lo, hi = np.quantile(recent["y_true"] - recent[reg_name], [0.1, 0.9])
 
     meta.update({
@@ -460,8 +515,8 @@ def _train_one(version: str, symbol: str, h: int, data: pd.DataFrame, cols: list
         "validation_range": [split["first_oos"].strftime("%Y-%m-%d"), bt.loc[bt["segment"] == "validation", "date"].max().strftime("%Y-%m-%d")],
         "test_range": [split["test_start"].strftime("%Y-%m-%d"), split["last"].strftime("%Y-%m-%d")],
         "n_train_final": int(len(labelled)),
-        "params": {"ridge_alphas": "logspace(-1, 4, 30) via RidgeCV",
-                   "hgb": "max_iter=150, lr=0.03, max_depth=3, min_samples_leaf=40, l2=1.0",
+        "params": {"ridge_alphas": "logspace(-1, 4, 30), leave-one-out" if h == 1 else f"logspace(-1, 6, 15), 5 time-ordered folds with a {h}-row gap",
+                   "hgb": ", ".join(f"{k}={v}" for k, v in _boosting_params(h).items()),
                    "logit": "C=0.05, L2", "refit_every_days": settings.pm_refit_every,
                    "min_train_days": settings.pm_min_train_days},
         "live_interval": {"level": 0.8, "lower_resid": float(lo), "upper_resid": float(hi),

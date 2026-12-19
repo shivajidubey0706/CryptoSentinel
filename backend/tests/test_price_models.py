@@ -86,10 +86,10 @@ def test_walk_forward_embargo_and_segments(small_settings, monkeypatch):
     seen = []
     real_fit = pm._fit_reg
 
-    def spy(name, X, y, seed):
+    def spy(name, X, y, seed, horizon=1):
         if name == "ridge":
             seen.append(X.index.max())
-        return real_fit(name, X, y, seed)
+        return real_fit(name, X, y, seed, horizon)
 
     monkeypatch.setattr(pm, "_fit_reg", spy)
     bt, split = pm.walk_forward(data, cols, 7, 0)
