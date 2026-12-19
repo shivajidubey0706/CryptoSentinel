@@ -27,7 +27,7 @@ from app.config import ASSET_REGISTRY, HORIZONS, settings
 from app.db import get_conn, get_state, init_db
 from app.deps import job_token_state, limiter, require_job_token
 from app.routers import account, assistant, market, predictions, system
-from app.services import forecasting, http, jobs, pipeline, scheduler, seed, sentiment
+from app.services import forecasting, http, jobs, market_store, pipeline, research, scheduler, seed, sentiment
 from app.services.aggregation import daily_sentiment
 from app.services.forecasting import CANDIDATE_BY_NAME
 from app.services.market_data import coverage as price_coverage
@@ -224,9 +224,10 @@ def status():
     return {
         "data_mode": settings.data_mode,
         "data_mode_note": (
-            "Sample mode: bundled historical data only (Coin Metrics prices, CryptoPanic headlines to 2 Dec 2025). Nothing here is live."
+            "Offline mode (DATA_MODE=sample): the study is not updated. Stored data only."
             if settings.data_mode == "sample"
-            else "Live mode: bundled history extended with live CoinGecko/Binance prices and the enabled news sources."
+            else "The study is kept current: exchange candles (Binance, Coinbase; CoinGecko as a last resort) and headlines from publisher "
+                 "RSS feeds and the GDELT archive, added to the historical CryptoPanic dataset (to 2 Dec 2025)."
         ),
         "assets_configured": list(settings.assets),
         "price_coverage": [dict(r) for r in price_coverage()],
@@ -243,11 +244,28 @@ def status():
     }
 
 
+# ── Research: freshness and headlines ──────────────────────────────────────
+
+@app.get("/api/v1/research/status")
+def research_status():
+    """What is current and what is not, per asset. Starts an overdue update."""
+    started = scheduler.catch_up_in_background()
+    return research.status() | {"updating": started or pipeline.is_running()}
+
+
+@app.get("/api/v1/research/{symbol}/news")
+def research_news(symbol: str, limit: int = Query(20, ge=1, le=100)):
+    symbol = _symbol(symbol)
+    return {"symbol": symbol, "engine": sentiment.active_engine(), "articles": research.latest_news(symbol, limit),
+            "note": "Stored headlines as published by the named source. Times are UTC; for articles found through GDELT it is the time GDELT first saw them."}
+
+
 # ── Assets & market data ───────────────────────────────────────────────────
 
 @app.get("/api/v1/assets")
 def assets():
     out = []
+    snaps = market_store.latest_snapshots()
     for symbol in settings.assets:
         a = ASSET_REGISTRY[symbol]
         prices = price_series(symbol)
@@ -264,7 +282,8 @@ def assets():
                 "n_days": int(len(closes)),
                 "source": prices["source"].dropna().iloc[-1],
                 "volume_usd": _clean(prices["volume_usd"].iloc[-1]),
-                "market_cap_usd": _clean(prices["market_cap_usd"].iloc[-1]),
+                "market_cap_usd": (snaps.get(symbol) or {}).get("market_cap_usd"),
+                "market_cap_at": (snaps.get(symbol) or {}).get("fetched_at"),
             })
         out.append(item)
     return {"assets": out, "data_mode": settings.data_mode}
@@ -428,8 +447,10 @@ def forecast_latest(symbol: str):
         raise HTTPException(404, "No trained model yet. Run the pipeline (python scripts/pipeline.py all).")
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT * FROM forecasts WHERE run_id = ? AND symbol = ? ORDER BY horizon, is_primary DESC, model_name",
-            (run_id, symbol),
+            """SELECT * FROM forecasts WHERE run_id = ? AND symbol = ?
+               AND feature_date = (SELECT MAX(feature_date) FROM forecasts WHERE run_id = ? AND symbol = ?)
+               ORDER BY horizon, is_primary DESC, model_name""",
+            (run_id, symbol, run_id, symbol),
         ).fetchall()
         evals = {r["horizon"]: json.loads(r["metrics_json"]) for r in conn.execute(
             "SELECT horizon, metrics_json FROM model_evaluations WHERE run_id = ? AND symbol = ?", (run_id, symbol)).fetchall()}
@@ -448,7 +469,9 @@ def forecast_latest(symbol: str):
             h["primary"] = d
         h["models"].append(d)
     return {"symbol": symbol, "run_id": run_id, "horizons": horizons, "disclaimer": DISCLAIMER,
-            "selection_rule": "Primary model = lowest validation RMSE in walk-forward evaluation (baselines included)."}
+            "data_day": rows[0]["feature_date"],
+            "status": research.day_status(rows[0]["feature_date"], market_store.expected_candle_day()),
+            "selection_rule": next(iter(evals.values()), {}).get("selection_rule", "")}
 
 
 @app.get("/api/v1/forecasts/{symbol}/history")
@@ -536,11 +559,14 @@ def _start(background: BackgroundTasks, steps: list[str], live: bool | None) -> 
 @app.post("/api/v1/jobs/refresh")
 @limiter.limit("6/hour")
 def job_refresh(request: Request, background: BackgroundTasks, x_job_token: str | None = Header(None)):
-    """Fetch live prices and news, score, aggregate, fill realised returns."""
+    """New prices and news, scores, daily sentiment, 1/3-day forecasts, realised returns."""
     _check_job_token(x_job_token)
     if settings.data_mode != "live":
-        raise HTTPException(409, "Live refresh is disabled in sample mode. Set DATA_MODE=live in backend/.env.")
-    return _start(background, ["refresh-live", "score", "aggregate", "realize"], True)
+        raise HTTPException(409, "The study is in offline mode. Set DATA_MODE=live on the backend.")
+    if pipeline.is_running():
+        raise HTTPException(409, "A pipeline job is already running. Check /api/v1/jobs/status.")
+    background.add_task(pipeline.refresh, "api")
+    return {"started": True, "steps": list(pipeline.REFRESH_STEPS)}
 
 
 @app.post("/api/v1/jobs/train")

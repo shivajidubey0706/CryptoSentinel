@@ -1,6 +1,12 @@
 # Implementation report
 
-Five rounds of work, newest first.
+Six rounds of work, newest first.
+
+- **Round 6 (18 Dec 2026):** the research page uses current candles and real headlines instead of a frozen dataset, on branch `research-live-data`. Not deployed.
+  - **Data:** Binance candles for BTC, ETH and SOL; headlines from publisher RSS feeds and the GDELT archive, with publisher, time and link. The 2020–2025 dataset is kept as history.
+  - **Labels:** live, cached, stale, historical or unavailable, computed from the stored data (`/api/v1/research/status`).
+  - **Automation:** the daily refresh also collects news, scores it and updates the 1- and 3-day forecasts; the weekly job retrains the study.
+  - **Result:** no model beats "no change" and sentiment does not help. Figures and gaps are in the README, section 8.
 
 - **Round 5 (17 Dec 2026):** production audit on branch `cryptosentinel-production-fixes`. Details below and in [docs/BUG_FIX_REPORT.md](docs/BUG_FIX_REPORT.md).
 
@@ -26,7 +32,7 @@ The bug details are in [docs/BUG_FIX_REPORT.md](docs/BUG_FIX_REPORT.md).
 
 # Round 5: production audit (17 Dec 2026)
 
-**Status: fixed and tested locally, not deployed.** The live site keeps its old behaviour until this branch is merged and the settings in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (section 0) are in place.
+**Status: merged and deployed on 18 Dec 2026.** Automatic daily runs also need the settings in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (section 0).
 
 | Topic | Result |
 | --- | --- |

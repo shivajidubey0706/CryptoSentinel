@@ -25,7 +25,7 @@ export function MarketSection({ symbol, range, assets, onSelect }: { symbol: str
     { id: 'ret', label: 'Daily return', kind: 'histogram', color: 'var(--ink-3)', colorFor: upDown, data: (rows ?? []).map(r => ({ time: r.date, value: r.return_1d })) },
   ], [rows]);
   const volumeSeries = useMemo<SeriesSpec[]>(() => [
-    { id: 'vol', label: 'Reported spot volume (USD)', kind: 'histogram', color: 'rgb(var(--series-1-rgb)/0.55)', data: (rows ?? []).map(r => ({ time: r.date, value: r.volume_usd })) },
+    { id: 'vol', label: 'Daily volume (USD)', kind: 'histogram', color: 'rgb(var(--series-1-rgb)/0.55)', data: (rows ?? []).map(r => ({ time: r.date, value: r.volume_usd })) },
   ], [rows]);
   const hasVolume = rows?.some(r => r.volume_usd != null);
   const sources = useMemo(() => Array.from(new Set((rows ?? []).map(r => r.source).filter(Boolean))), [rows]);
@@ -49,15 +49,15 @@ export function MarketSection({ symbol, range, assets, onSelect }: { symbol: str
                 <span className={`font-mono text-[12.5px] tnum ${toneClass(a.change_1d)}`}>{fmtPct(a.change_1d)}</span>
               </div>
             ) : (
-              <p className="mt-2 text-[12.5px] text-[color:var(--ink-3)]">Not in the bundled sample. Needs live mode.</p>
+              <p className="mt-2 text-[12.5px] text-[color:var(--ink-3)]">No prices stored yet.</p>
             )}
-            {a.has_data && <div className="mt-1 text-[11.5px] text-[color:var(--ink-3)]">Market cap {fmtUsd(a.market_cap_usd, { compact: true })} · volume {fmtUsd(a.volume_usd, { compact: true })}</div>}
+            {a.has_data && <div className="mt-1 text-[11.5px] text-[color:var(--ink-3)]">{a.market_cap_usd != null && <>Market cap {fmtUsd(a.market_cap_usd, { compact: true })} · </>}{a.source} volume {fmtUsd(a.volume_usd, { compact: true })}</div>}
           </button>
         ))}
       </div>
 
       {!asset?.has_data ? (
-        <Panel title="Price history"><Empty title={`No price data for ${symbol}`} description="Run a live refresh (Data & model status page) once DATA_MODE=live, or import a CSV." /></Panel>
+        <Panel title="Price history"><Empty title={`No price data for ${symbol}`} description="Prices appear after the next successful update. See the status page." /></Panel>
       ) : market.error ? (
         <ErrorBox error={market.error} onRetry={() => market.mutate()} />
       ) : !rows ? (
@@ -67,7 +67,7 @@ export function MarketSection({ symbol, range, assets, onSelect }: { symbol: str
       ) : (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
           <Panel className="xl:col-span-2" title={`${asset.name} price`}
-            sub={<>Source: {sources.join(', ')}. {market.data && market.data.missing_days > 0 ? `${market.data.missing_days} missing day(s) in range.` : 'No missing days in range.'}</>}
+            sub={<>Observed closes from {sources.join(', ')} (Binance pairs are quoted in USDT). {market.data && market.data.missing_days > 0 ? `${market.data.missing_days} missing day(s) in range.` : 'No missing days in range.'}</>}
             actions={<button type="button" className="text-[12px] text-[color:var(--accent-text)] hover:underline" onClick={() => setShowTable(v => !v)}>{showTable ? 'Show chart' : 'Show table'}</button>}>
             {showTable ? (
               <div className="max-h-[320px] overflow-auto">
@@ -89,7 +89,7 @@ export function MarketSection({ symbol, range, assets, onSelect }: { symbol: str
             <Panel title="Daily returns" sub="Close-to-close simple return.">
               <TimeSeriesChart ariaLabel={`${symbol} daily returns`} series={returnSeries} format={pct} height={120} />
             </Panel>
-            <Panel title="Trading volume" sub={hasVolume ? 'Reported spot volume across exchanges.' : 'Not available from this source.'}>
+            <Panel title="Trading volume" sub={hasVolume ? `Volume reported by ${sources.join(', ')}, not the whole market.` : 'Not available from this source.'}>
               {hasVolume ? <TimeSeriesChart ariaLabel={`${symbol} trading volume`} series={volumeSeries} format={usdCompact} height={120} /> : <Empty title="No volume data" />}
             </Panel>
           </div>

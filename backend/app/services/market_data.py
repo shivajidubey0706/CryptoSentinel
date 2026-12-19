@@ -223,7 +223,13 @@ def refresh_live_prices(symbols: list[str] | None = None) -> dict[str, dict]:
 def price_series(symbol: str, start: str | None = None, end: str | None = None) -> pd.DataFrame:
     """One clean daily series per asset on a complete calendar index. Days no
     source covers stay NaN (never forward-filled), so a gap can never be
-    mistaken for a zero return."""
+    mistaken for a zero return.
+
+    The exchange candles used by the rest of the site (ohlcv_daily: Binance,
+    then Coinbase) come first, so the whole series has one method; market_prices
+    (Coin Metrics history, CoinGecko fallback, CSV) only fills days without one."""
+    from app.services.market_store import candles
+
     query = "SELECT * FROM market_prices WHERE symbol = ?"
     params: list = [symbol]
     if start:
@@ -232,6 +238,14 @@ def price_series(symbol: str, start: str | None = None, end: str | None = None) 
         query += " AND date <= ?"; params.append(end)
     with get_conn() as conn:
         raw = pd.read_sql_query(query, conn, params=params)
+    ex = candles(symbol, start, end).dropna(subset=["close"])
+    if len(ex):
+        ex = pd.DataFrame({"date": ex.index.strftime("%Y-%m-%d"), "open": ex["open"], "high": ex["high"], "low": ex["low"],
+                           "close": ex["close"], "volume_usd": ex["quote_volume"], "source": ex["provider"]}).reset_index(drop=True)
+        caps = raw.dropna(subset=["market_cap_usd"]).drop_duplicates("date").set_index("date")["market_cap_usd"]
+        ex["market_cap_usd"] = ex["date"].map(caps).astype(float)
+        rest = raw[~raw["date"].isin(set(ex["date"]))]
+        raw = pd.concat([ex, rest], ignore_index=True) if len(rest) else ex
     if raw.empty:
         return pd.DataFrame(columns=PRICE_COLUMNS + ["source"]).set_index(pd.DatetimeIndex([], name="date"))
     raw["priority"] = raw["source"].map(SOURCE_PRIORITY).fillna(9)

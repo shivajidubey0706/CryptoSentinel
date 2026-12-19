@@ -108,6 +108,10 @@ def build_dataset(symbol: str, engine: str) -> pd.DataFrame:
     prices = price_series(symbol)
     if prices.empty:
         return pd.DataFrame()
+    # Volume is only comparable within one source; on other days it is missing, not mixed.
+    main = prices["source"].dropna().mode()
+    if len(main):
+        prices["volume_usd"] = prices["volume_usd"].where(prices["source"] == main.iloc[0])
     frame = market_features(prices)
     frame = frame.join(sentiment_features(daily_sentiment(symbol, engine), prices.index))
     frame["close"] = prices["close"].astype(float)

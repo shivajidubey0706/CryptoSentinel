@@ -39,9 +39,18 @@ log = logging.getLogger("cryptosentinel.seed")
 
 SEED_DIR = BACKEND_DIR / "seed"
 MARKET_TABLES = ("ohlcv_daily", "pm_models", "pm_oos", "pm_predictions")
-RESEARCH_TABLES = ("market_prices", "text_records", "text_assets", "sentiment_scores", "daily_sentiment", "feature_snapshots",
-                   "model_runs", "model_evaluations", "backtest_predictions", "forecasts", "sentiment_engine_evaluations",
-                   "ingestion_log")
+# The study in two files: the historical dataset never changes, so only the
+# small second file is rewritten when a new bundle is made.
+_SAMPLE = "SELECT id FROM live.text_records WHERE source='cryptopanic_sample'"
+_RUN = "(SELECT run_id FROM live.model_runs WHERE status='completed' ORDER BY created_at DESC LIMIT 1)"
+RESEARCH_TABLES = {
+    "market_prices": "1", "text_records": f"o.id IN ({_SAMPLE})", "text_assets": f"o.text_id IN ({_SAMPLE})",
+    "sentiment_scores": f"o.text_id IN ({_SAMPLE})", "sentiment_engine_evaluations": "1"}
+RESEARCH_LIVE_TABLES = {
+    "text_records": f"o.id NOT IN ({_SAMPLE})", "text_assets": f"o.text_id NOT IN ({_SAMPLE})",
+    "sentiment_scores": f"o.text_id NOT IN ({_SAMPLE})", "text_coverage": "1", "daily_sentiment": "1",
+    "feature_snapshots": f"o.run_id={_RUN}", "model_runs": f"o.run_id={_RUN}", "model_evaluations": f"o.run_id={_RUN}",
+    "backtest_predictions": f"o.run_id={_RUN}", "forecasts": "1"}
 RESEARCH_STATE = ("selected_sentiment_engine", "sentiment_engine_selection", "crypto_lr_meta", "pipeline_status")
 STATE_KEY = "seed_restored"
 
@@ -56,13 +65,13 @@ def _sklearn_minor(version: str) -> str:
 
 # ── Export ─────────────────────────────────────────────────────────────────
 
-def _dump(out: Path, tables: tuple[str, ...], state_keys: tuple[str, ...] = ()) -> None:
+def _dump(out: Path, tables: dict[str, str] | tuple[str, ...], state_keys: tuple[str, ...] = ()) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         db = Path(tmp) / "seed.sqlite"
         conn = sqlite3.connect(db)
         conn.execute("ATTACH DATABASE ? AS live", (str(database_path()),))
         for t in tables:
-            where = ""
+            where = f" WHERE {tables[t]}" if isinstance(tables, dict) else ""
             if t == "pm_oos":  # only the active models' evaluation is shown
                 where = (" WHERE EXISTS (SELECT 1 FROM live.pm_models m WHERE m.version=o.version AND m.symbol=o.symbol "
                          "AND m.horizon=o.horizon AND m.is_active=1)")
@@ -79,8 +88,8 @@ def _dump(out: Path, tables: tuple[str, ...], state_keys: tuple[str, ...] = ()) 
 
 
 def export(research: bool = False, seed_dir: Path | None = None) -> dict:
-    """Writes the bundle from the current database. The research part is
-    historical and only rewritten on request."""
+    """Writes the bundle from the current database. The historical dataset is
+    only rewritten on request."""
     seed_dir = seed_dir or SEED_DIR
     with get_conn() as conn:
         active = [dict(r) for r in conn.execute(
@@ -103,6 +112,7 @@ def export(research: bool = False, seed_dir: Path | None = None) -> dict:
     _dump(seed_dir / "market.sqlite.gz", MARKET_TABLES)
     if research or not (seed_dir / "research.sqlite.gz").is_file():
         _dump(seed_dir / "research.sqlite.gz", RESEARCH_TABLES, RESEARCH_STATE)
+    _dump(seed_dir / "research_live.sqlite.gz", RESEARCH_LIVE_TABLES)
     files = {p.relative_to(seed_dir).as_posix(): _sha256(p)
              for p in sorted(seed_dir.rglob("*")) if p.is_file() and p.suffix in {".gz", ".joblib"}}
     manifest = {"created_at": utc_now(), "candles_through": last_day, "models": len(active),
@@ -113,7 +123,7 @@ def export(research: bool = False, seed_dir: Path | None = None) -> dict:
 
 # ── Restore ────────────────────────────────────────────────────────────────
 
-def _copy_tables(gz_path: Path, tables: tuple[str, ...]) -> dict[str, int]:
+def _copy_tables(gz_path: Path, tables) -> dict[str, int]:
     """Adds the bundle's rows that the live database does not have yet."""
     added = {}
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
@@ -125,12 +135,19 @@ def _copy_tables(gz_path: Path, tables: tuple[str, ...]) -> dict[str, int]:
             conn.execute("ATTACH DATABASE ? AS seed", (str(src),))
             with conn:  # one transaction: either the whole part is restored or none of it
                 for t in tables:
-                    # prediction ids are local to one database; research ids are kept because its tables reference them
-                    skip = {"id"} if t == "pm_predictions" else set()
+                    skip = {"id"}  # ids are local to one database
                     live = {r[1] for r in conn.execute(f"PRAGMA main.table_info({t})")}
                     cols = [r[1] for r in conn.execute(f"PRAGMA seed.table_info({t})") if r[1] in live - skip]
                     # models arrive inactive; _activate decides below
                     select = ["0" if t == "pm_models" and c == "is_active" else c for c in cols]
+                    if t in ("text_assets", "sentiment_scores"):  # point to the same text by its content, not by its id
+                        others = [c for c in cols if c != "text_id"]
+                        added[t] = conn.execute(
+                            f"""INSERT OR IGNORE INTO main.{t} (text_id, {', '.join(others)})
+                                SELECT m.id, {', '.join('x.' + c for c in others)} FROM seed.{t} x
+                                JOIN seed.text_records r ON r.id = x.text_id
+                                JOIN main.text_records m ON m.content_hash = r.content_hash""").rowcount
+                        continue
                     added[t] = conn.execute(
                         f"INSERT OR IGNORE INTO main.{t} ({', '.join(cols)}) SELECT {', '.join(select)} FROM seed.{t}").rowcount
                 conn.execute("INSERT OR IGNORE INTO main.app_state(key, value) SELECT key, value FROM seed.app_state")
@@ -184,10 +201,9 @@ def restore(seed_dir: Path | None = None) -> dict:
             shutil.copyfile(seed_dir / name, part)
             part.replace(dst)
     report = {"status": "restored", "bundle": bundle, "market": _copy_tables(seed_dir / "market.sqlite.gz", MARKET_TABLES)}
-    with get_conn() as conn:
-        has_texts = conn.execute("SELECT 1 FROM text_records LIMIT 1").fetchone()
-    if not has_texts:  # the study's tables reference each other by id, so they go in together or not at all
-        report["research"] = _copy_tables(seed_dir / "research.sqlite.gz", RESEARCH_TABLES)
+    report["research"] = _copy_tables(seed_dir / "research.sqlite.gz", RESEARCH_TABLES)
+    if (seed_dir / "research_live.sqlite.gz").is_file():
+        report["research_live"] = _copy_tables(seed_dir / "research_live.sqlite.gz", RESEARCH_LIVE_TABLES)
     set_state(STATE_KEY, json.dumps({"bundle": bundle, "at": utc_now(), "bundle_created_at": manifest["created_at"],
                                      "candles_through": manifest["candles_through"]}))
     log.info("seed bundle restored: %s", report)

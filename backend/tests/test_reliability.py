@@ -252,4 +252,4 @@ def test_migration_adds_probe_columns_without_touching_data(temp_db):
     conn = sqlite3.connect(temp_db)
     cols = {r[1] for r in conn.execute("PRAGMA table_info(provider_status)")}
     assert {"last_probe_at", "last_probe_ok", "last_probe_ms", "last_probe_error", "last_success_at"} <= cols
-    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 3
+    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 4

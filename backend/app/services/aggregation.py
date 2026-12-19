@@ -16,6 +16,7 @@ from __future__ import annotations
 import pandas as pd
 
 from app.db import IngestionLog, get_conn, utc_now
+from app.services.news_ingestion import ARCHIVE_MIN_PER_DAY
 
 
 def aggregate(engine: str, symbols: list[str] | None = None) -> int:
@@ -33,7 +34,12 @@ def aggregate(engine: str, symbols: list[str] | None = None) -> int:
         if symbols:
             df = df[df["symbol"].isin(symbols)]
         daily = aggregate_frame(df)
-        daily = _fill_missing_days(daily, df, symbols)
+        with get_conn() as conn:
+            searched = {r["date"] for r in conn.execute("SELECT date FROM text_coverage WHERE n_fetched >= ?", (ARCHIVE_MIN_PER_DAY,)).fetchall()}
+            sample = conn.execute("SELECT MIN(published_date) AS a, MAX(published_date) AS b FROM text_records WHERE source='cryptopanic_sample'").fetchone()
+        if sample["a"]:
+            searched |= set(pd.date_range(sample["a"], sample["b"], freq="D").strftime("%Y-%m-%d"))
+        daily = _fill_missing_days(daily, df, symbols, searched)
         now = utc_now()
         rows = [
             (
@@ -79,11 +85,12 @@ def aggregate_frame(df: pd.DataFrame) -> pd.DataFrame:
     return out.reset_index()[cols]
 
 
-def _fill_missing_days(daily: pd.DataFrame, raw: pd.DataFrame, symbols) -> pd.DataFrame:
-    """Adds explicit zero-count rows for days inside the asset's text coverage
-    window (first → last day any text was collected) that had no eligible
-    text. Days outside that window get no row at all, so "the collector was
-    not running" stays distinguishable from "nothing was published"."""
+def _fill_missing_days(daily: pd.DataFrame, raw: pd.DataFrame, symbols, searched: set[str] | None = None) -> pd.DataFrame:
+    """Adds explicit zero-count rows for days inside the asset's text window
+    that had no eligible text although the sources were searched: `searched`
+    days, or days with texts for any other asset. All other days get no row at
+    all, so "the collector was not running" stays distinguishable from
+    "nothing was published". Without `searched`, every day counts as searched."""
     frames = []
     for symbol, group in daily.groupby("symbol"):
         if symbols and symbol not in symbols:
@@ -91,6 +98,8 @@ def _fill_missing_days(daily: pd.DataFrame, raw: pd.DataFrame, symbols) -> pd.Da
         first = group["date"].min()
         last = raw["date"].max() if not raw.empty else group["date"].max()
         idx = pd.date_range(first, max(last, group["date"].max()), freq="D").strftime("%Y-%m-%d")
+        if searched is not None:
+            idx = idx[idx.isin(searched | set(raw["date"]))]
         g = group.set_index("date").reindex(idx)
         g.index.name = "date"
         g["symbol"] = symbol

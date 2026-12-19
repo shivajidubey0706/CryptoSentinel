@@ -2,7 +2,7 @@
 
 Code: `backend/app/services/price_models.py` (features, training, evaluation, persistence, inference) and `backend/app/services/indicators.py`. Tests: `backend/tests/test_price_models.py`.
 
-The separate sentiment study (does news sentiment predict 1–3 day BTC/ETH returns?) is documented in the README section *Sentiment research study* and on the `/methodology` page.
+The separate sentiment study (does news sentiment predict 1–3 day BTC, ETH and SOL returns?) is documented in the README section *Sentiment research study* and on the `/methodology` page.
 
 ## 1. Target
 

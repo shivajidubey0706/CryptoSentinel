@@ -29,7 +29,7 @@ from app.config import settings
 
 log = logging.getLogger("cryptosentinel.http")
 
-USER_AGENT = "CryptoSentinel/2.0 (research dashboard)"
+USER_AGENT = "crypto-research-dashboard/2.0"
 CONNECT_TIMEOUT = 5.0
 PER_HOST_CONCURRENCY = 3
 BACKOFF_CAP = 8.0
@@ -100,6 +100,7 @@ def get(
     expect: str = "json",
     retries: int | None = None,
     max_wait: float = 60.0,
+    timeout: float | None = None,
 ) -> Any:
     """GET with retries. `max_wait` caps any single back-off sleep; callers on
     a user request path pass a small value so a provider problem never ties
@@ -115,12 +116,13 @@ def get(
     attempts = (settings.http_retries if retries is None else retries) + 1
     merged_headers = {"User-Agent": USER_AGENT, "Accept": "application/json" if expect == "json" else "*/*"}
     merged_headers.update(headers or {})
+    options = {} if timeout is None else {"timeout": httpx.Timeout(timeout, connect=CONNECT_TIMEOUT * 2)}
     last_error: Exception | None = None
     for attempt in range(attempts):
         final = attempt + 1 == attempts
         try:
             with _slot(host):
-                resp = client().get(url, params=params, headers=merged_headers)
+                resp = client().get(url, params=params, headers=merged_headers, **options)
             if resp.status_code == 429:
                 last_error = ProviderError(f"rate limited by {host} (HTTP 429)")
                 try:

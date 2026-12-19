@@ -81,6 +81,7 @@ export type AssetSummary = {
   source?: string;
   volume_usd?: number | null;
   market_cap_usd?: number | null;
+  market_cap_at?: string | null;
 };
 export type AssetsResponse = { assets: AssetSummary[]; data_mode: string };
 
@@ -123,9 +124,29 @@ export type Forecast = {
   validation_rmse: number | null; test_rmse: number | null;
 };
 export type ForecastResponse = {
-  symbol: string; run_id: string; disclaimer: string; selection_rule: string;
+  symbol: string; run_id: string; disclaimer: string; selection_rule: string; data_day: string; status: DataStatus;
   horizons: Record<string, { horizon: number; primary: Forecast | null; models: Forecast[] }>;
 };
+
+/** live: newest completed day / confirmed within hours. See backend/app/services/research.py. */
+export type DataStatus = 'live' | 'cached' | 'stale' | 'historical' | 'unavailable';
+export type ResearchAsset = {
+  name: string; status: DataStatus;
+  prices: { status: DataStatus; last_day: string | null; source: string; updated_at: string | null };
+  news: { status: DataStatus; newest_at: string | null; total: number; collected: number;
+    last_7_days: { total: number; positive: number; neutral: number; negative: number } };
+  forecast: { status: DataStatus; data_day: string | null; made_at: string | null };
+};
+export type ResearchStatus = {
+  now: string; expected_day: string; assets: Record<string, ResearchAsset>; news_last_success_at: string | null;
+  news_sources: { source: string; status: string; finished_at: string | null; n_fetched: number; n_inserted: number; error: string | null }[];
+  collecting: boolean; updating: boolean; engine: string;
+  model: { run_id: string; trained_at: string; retrain_due: boolean } | null;
+};
+export type NewsArticle = {
+  published_at: string; title: string; url: string | null; domain: string; source: string; source_type: string; score: number; label: string;
+};
+export type NewsResponse = { symbol: string; engine: string; articles: NewsArticle[]; note: string };
 
 export type Metrics = {
   n: number; mae: number; rmse: number; r2_oos_vs_zero: number | null; r2_oos_vs_mean?: number | null;
@@ -147,6 +168,8 @@ export type PerformanceResponse = {
     ablation: Record<string, Record<string, DMResult>>;
     regimes: Record<string, Record<string, Record<string, Metrics>>>;
     selected_model: string; selection_rule: string;
+    selection?: { best_baseline: string; best_ml: string; ml_selected: boolean; dm_validation: DMResult };
+    best_ml_vs_zero_test?: DMResult;
   };
   data_start: string; data_end: string;
   coverage: { price_days: number; sentiment_days: number; sentiment_coverage: number; price_sources: Record<string, number> };

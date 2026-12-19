@@ -39,7 +39,7 @@ export function PredictionSection({ symbol }: { symbol: string }) {
   return (
     <div className="space-y-4">
       <SectionTitle id="prediction" kicker="D · Prediction" title="Prediction dashboard"
-        sub="Forecasts of the simple return from the latest close to the close h days later. The primary model is whichever candidate had the lowest out-of-sample error in the validation period, baselines included." />
+        sub="Forecasts of the simple return from the latest close to the close h days later. The primary model is the best baseline, unless a trained model was significantly more accurate in the validation period." />
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="seg" role="group" aria-label="Forecast horizon">
@@ -85,6 +85,7 @@ export function PredictionSection({ symbol }: { symbol: string }) {
       {perf.error ? <ErrorBox error={perf.error} onRetry={() => perf.mutate()} /> : !perf.data ? <Loading height={300} /> : (
         <>
           <BacktestPanels perf={perf.data} backtest={backtest.data} error={backtest.error} retry={() => backtest.mutate()} selected={selected ?? 'zero'} sentimentModel={sentimentModel} marketTwin={marketTwin} />
+          <Verdict perf={perf.data} />
           <MetricsTable perf={perf.data} />
         </>
       )}
@@ -119,8 +120,8 @@ function PrimaryCard({ f, h }: { f: Forecast | null; h: number }) {
       <p className="mt-3 text-[12.5px] leading-5 text-[color:var(--ink-3)]">
         Model: <span className="text-[color:var(--ink-2)]">{f.label}</span>.{' '}
         {isBaseline
-          ? 'No trained model (with or without sentiment) beat this baseline on validation error, so the honest forecast is the baseline.'
-          : 'Selected for the lowest validation error.'}{' '}
+          ? 'No trained model (with or without sentiment) beat this baseline by a significant margin on validation data, so the forecast is the baseline itself.'
+          : 'Selected because it was significantly more accurate than the best baseline on validation data.'}{' '}
         {f.sentiment_available ? '' : 'Sentiment was missing on the cutoff day; it was imputed with the training median plus a missing flag.'}
       </p>
     </Panel>
@@ -184,6 +185,24 @@ function BacktestPanels({ perf, backtest, error, retry, selected, sentimentModel
         {!rows ? <Loading height={280} /> : <TimeSeriesChart ariaLabel="Cumulative squared error difference" series={cum} format={sse} height={280} markers={markers.map(m => ({ ...m, seriesId: 'cum' }))} zeroLine />}
       </Panel>
     </div>
+  );
+}
+
+/** Plain answer to the study's question, generated from the figures. */
+function Verdict({ perf }: { perf: PerformanceResponse }) {
+  const ev = perf.evaluation;
+  const d = ev.best_ml_vs_zero_test;
+  const ml = ev.selection?.best_ml;
+  const a = ['ridge_sentiment_vs_ridge_market', 'gbr_sentiment_vs_gbr_market'].map(k => ev.ablation.test?.[k]).filter(r => r?.p_value != null && r.stat != null);
+  const helped = a.filter(r => r!.p_value! < 0.05 && r!.stat! < 0).length;
+  const hurt = a.filter(r => r!.p_value! < 0.05 && r!.stat! > 0).length;
+  if (!d || d.p_value == null || d.stat == null || !ml) return null;
+  const beat = d.p_value < 0.05 && d.stat < 0;
+  return (
+    <p className="rounded-xl border border-[rgb(var(--warn-rgb)/0.35)] bg-[rgb(var(--warn-rgb)/0.06)] px-4 py-2.5 text-[13px] leading-6 text-[color:var(--ink-2)]">
+      <strong>Test period result:</strong> the best trained model ({MODEL_LABELS[ml]}) was {beat ? 'significantly more accurate than' : d.p_value < 0.05 ? 'significantly less accurate than' : 'not significantly different from'} simply
+      predicting no change (p = {fmtP(d.p_value)}). Adding sentiment {helped ? `helped in ${helped} of ${a.length} model pairs` : hurt ? `made forecasts worse in ${hurt} of ${a.length} model pairs and helped in none` : 'did not significantly improve either model'}.
+    </p>
   );
 }
 

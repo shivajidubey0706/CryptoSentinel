@@ -29,6 +29,22 @@ function rollingMean(rows: SentimentRow[], w: number) {
   });
 }
 
+/** Adds empty entries for calendar days that were never collected, so the
+ * chart shows a gap instead of joining the days around it. */
+function withGaps(rows: SentimentRow[]): SentimentRow[] {
+  const out: SentimentRow[] = [];
+  for (const r of rows) {
+    const prev = out.at(-1);
+    if (prev) {
+      for (let t = Date.parse(prev.date) + 86400000; t < Date.parse(r.date); t += 86400000) {
+        out.push({ date: new Date(t).toISOString().slice(0, 10), n_records: 0, n_news: 0, n_social: 0, sent_mean: null, sent_std: null, pos_prop: null, neu_prop: null, neg_prop: null, sent_news: null, sent_social: null });
+      }
+    }
+    out.push(r);
+  }
+  return out;
+}
+
 /** Weekly buckets (Monday start) when the range is long, so bars stay legible. */
 function bucket(rows: SentimentRow[]) {
   const weekly = rows.length > 120;
@@ -48,7 +64,8 @@ function bucket(rows: SentimentRow[]) {
 export function SentimentSection({ symbol, range }: { symbol: string; range: Range }) {
   const daily = useApi<SentimentDailyResponse>(`/sentiment/${symbol}/daily${qs({ start: range.start, end: range.end })}`);
   const sources = useApi<SourcesResponse>(`/sentiment/${symbol}/sources${qs({ start: range.start, end: range.end })}`);
-  const rows = daily.data?.rows;
+  const collected = daily.data?.rows;
+  const rows = useMemo(() => (collected ? withGaps(collected) : undefined), [collected]);
   // The picked day belongs to one asset; switching asset falls back to its latest day.
   const [picked, setPicked] = useState<{ symbol: string; day: string } | null>(null);
   const setDay = (d: string) => setPicked({ symbol, day: d });
@@ -86,7 +103,8 @@ export function SentimentSection({ symbol, range }: { symbol: string; range: Ran
     () => (rows ?? []).filter(r => r.sent_mean != null && r.return_next_1d != null).map(r => ({ x: r.sent_mean as number, y: r.return_next_1d as number, label: r.date })),
     [rows],
   );
-  const missingDays = rows?.filter(r => r.n_records === 0).length ?? 0;
+  const missingDays = collected?.filter(r => r.n_records === 0).length ?? 0;
+  const notCollected = (rows?.length ?? 0) - (collected?.length ?? 0);
   const corr = daily.data?.correlation;
 
   return (
@@ -102,7 +120,7 @@ export function SentimentSection({ symbol, range }: { symbol: string; range: Ran
         <Panel title="Sentiment"><Empty title={`No sentiment for ${symbol} in this range`} description="No eligible texts were collected for this asset and period." /></Panel>
       ) : (
         <>
-          <Panel title="Sentiment trend" sub={<>Click a day to read its headlines below. {missingDays > 0 ? `${missingDays} day(s) in range had no eligible text.` : ''}</>}>
+          <Panel title="Sentiment trend" sub={<>Click a day to read its headlines below. {missingDays > 0 ? `${missingDays} day(s) in range had no eligible text. ` : ''}{notCollected > 0 ? `${notCollected} day(s) were never collected and stay empty.` : ''}</>}>
             <TimeSeriesChart ariaLabel={`${symbol} daily sentiment`} series={trend} format={signed3} height={260} zeroLine onClickTime={setDay} />
           </Panel>
 
@@ -178,7 +196,7 @@ function Headlines({ symbol, day, onDay }: { symbol: string; day: string | null;
                   {r.url ? <a href={r.url} target="_blank" rel="noreferrer" className="hover:underline">{r.title}</a> : r.title}
                 </p>
                 <p className="mt-0.5 text-[11.5px] text-[color:var(--ink-3)]">
-                  {r.published_at.slice(11, 16)} UTC · {r.domain} · {r.source_type} · linked by {r.asset_link === 'tag' ? 'source tag' : 'keyword'}
+                  {fmtDate(r.published_at.slice(0, 10))}, {r.published_at.slice(11, 16)} UTC · {r.domain} · {r.source_type} · linked by {r.asset_link === 'tag' ? 'source tag' : 'keyword'}
                 </p>
               </div>
             </li>

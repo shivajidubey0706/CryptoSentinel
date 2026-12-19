@@ -11,7 +11,7 @@ export default function PrivacyPage() {
       sections={[
         { id: 'browser', title: 'In your browser', body: <p>Your light/dark theme choice is saved in your browser&apos;s local storage. Nothing else is stored on your device.</p> },
         { id: 'server', title: 'On the server', body: <p>The backend stores market prices, public headlines and posts, sentiment scores and model results. Text you type into &ldquo;Score a headline&rdquo; is scored and discarded, not saved. Standard web-server logs (IP address, time, path) may be kept by whoever hosts the backend.</p> },
-        { id: 'third', title: 'Third parties', body: <p>In live mode the backend, not your browser, calls CoinGecko, Binance&apos;s public market-data API, RSS feeds and optionally CryptoPanic and Reddit. Your browser only talks to this site.</p> },
+        { id: 'third', title: 'Third parties', body: <p>The backend, not your browser, calls CoinGecko, the public market-data APIs of Binance and Coinbase, publisher RSS feeds, the GDELT news archive and optionally CryptoPanic and Reddit. Your browser only talks to this site.</p> },
       ]}
     />
   );

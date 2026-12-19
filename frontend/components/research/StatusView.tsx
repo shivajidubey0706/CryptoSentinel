@@ -17,7 +17,7 @@ export function StatusView() {
     setJobMsg(null);
     try {
       await apiFetch(`/jobs/${kind}`, { method: 'POST' });
-      setJobMsg(kind === 'refresh' ? 'Live refresh started.' : 'Retraining started. This takes a few minutes.');
+      setJobMsg(kind === 'refresh' ? 'Refresh started.' : 'Retraining started. This takes a few minutes.');
       status.mutate();
     } catch (e) {
       setJobError(e as ApiError);
@@ -37,7 +37,7 @@ export function StatusView() {
       {status.error ? <ErrorBox error={status.error} onRetry={() => status.mutate()} /> : !s ? <Loading height={400} /> : (
         <>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            <Panel title="Data mode" actions={s.data_mode === 'live' ? <Tag tone="live">Live</Tag> : <Tag tone="sample">Sample</Tag>}>
+            <Panel title="Data mode" actions={s.data_mode === 'live' ? <Tag tone="observed">Updating</Tag> : <Tag tone="sample">Offline</Tag>}>
               <p className="text-[13px] leading-6 text-[color:var(--ink-2)]">{s.data_mode_note}</p>
             </Panel>
             <Panel title="Latest model run" actions={s.latest_model_run?.status === 'completed' ? <Tag tone="live">Completed</Tag> : <Tag tone="warn">{s.latest_model_run?.status ?? 'None'}</Tag>}>
@@ -57,7 +57,7 @@ export function StatusView() {
             <div className="flex flex-wrap items-center gap-3">
               <Button size="sm" onClick={() => start('refresh')} disabled={s.pipeline.running || s.data_mode !== 'live'}>Fetch latest prices & news</Button>
               <Button size="sm" variant="secondary" onClick={() => start('train')} disabled={s.pipeline.running}>Retrain & re-evaluate</Button>
-              {s.data_mode !== 'live' && <span className="text-[12px] text-[color:var(--ink-3)]">Live fetching is off in sample mode.</span>}
+              {s.data_mode !== 'live' && <span className="text-[12px] text-[color:var(--ink-3)]">Fetching is off in offline mode (DATA_MODE=sample).</span>}
             </div>
             {jobMsg && <p className="mt-3 text-[13px] text-[color:var(--up)]">{jobMsg}</p>}
             {jobError && <div className="mt-3"><ErrorBox error={jobError} /></div>}

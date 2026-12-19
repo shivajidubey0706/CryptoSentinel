@@ -1,9 +1,11 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useSWRConfig } from 'swr';
 import { MarketSection } from '@/components/dashboard/MarketSection';
-import { ErrorBox, Loading, Tag } from '@/components/dashboard/Panel';
+import { NewsPanel } from '@/components/dashboard/NewsPanel';
+import { ErrorBox, Loading, StatusTag, Tag } from '@/components/dashboard/Panel';
 import { PredictionSection } from '@/components/dashboard/PredictionSection';
 import { SentimentSection } from '@/components/dashboard/SentimentSection';
 import { Button } from '@/components/ui';
@@ -13,6 +15,7 @@ import {
   type AssetSummary,
   type AssetsResponse,
   type ForecastResponse,
+  type ResearchStatus,
   type SentimentDailyResponse,
   type StatusResponse,
 } from '@/lib/api';
@@ -38,6 +41,7 @@ export type Range = { start: string | null; end: string | null };
 export function Dashboard() {
   const assets = useApi<AssetsResponse>('/assets');
   const status = useApi<StatusResponse>('/status', { refreshInterval: 30000 });
+  const research = useApi<ResearchStatus>('/research/status', { refreshInterval: d => (d?.updating ? 10000 : 60000) });
   const [symbol, setSymbol] = useState('BTC');
   const [preset, setPreset] = useState<PresetId>('1Y');
   const [custom, setCustom] = useState<Range>({ start: null, end: null });
@@ -46,10 +50,18 @@ export function Dashboard() {
   const lastDate = asset?.last_date;
   const presetDays = PRESETS.find(x => x.id === preset)?.days ?? null;
   const range: Range =
-    preset === 'custom' ? custom : !lastDate || presetDays === null ? { start: null, end: null } : { start: shiftDate(lastDate, presetDays), end: lastDate };
+    preset === 'custom' ? custom : !lastDate || presetDays === null ? { start: null, end: null } : { start: shiftDate(lastDate, presetDays), end: null };
   const customInvalid = preset === 'custom' && !!custom.start && !!custom.end && custom.start > custom.end;
 
-  const dataMode = status.data?.data_mode ?? assets.data?.data_mode;
+  const fresh = research.data?.assets[symbol];
+  // When a background update finishes, show its results without a reload.
+  const updating = research.data?.updating ?? false;
+  const { mutate } = useSWRConfig();
+  const wasUpdating = useRef(false);
+  useEffect(() => {
+    if (wasUpdating.current && !updating) mutate(key => typeof key === 'string' && key !== '/research/status');
+    wasUpdating.current = updating;
+  }, [updating, mutate]);
 
   return (
     <div className="space-y-5">
@@ -60,22 +72,15 @@ export function Dashboard() {
             Does aggregated daily sentiment predict 1–3 day crypto returns?
           </h1>
           <p className="mt-2 text-[14px] leading-6 text-[color:var(--ink-3)]">
-            Daily news and social-media sentiment is scored, aggregated per asset and UTC day, and tested against momentum and
+            Crypto news headlines are collected and scored, aggregated per asset and UTC day, and tested against momentum and
             volatility in walk-forward forecasts. <Link href="/methodology" className="text-[color:var(--accent-text)] hover:underline">How it works →</Link>
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {dataMode === 'sample' && <Tag tone="sample">Historical sample data</Tag>}
-          {dataMode === 'live' && <Tag tone="live">Live mode</Tag>}
+          {updating && <Tag tone="observed">Updating…</Tag>}
+          {fresh && <StatusTag status={fresh.status} />}
         </div>
       </header>
-
-      {dataMode === 'sample' && asset?.last_date && (
-        <p className="rounded-xl border border-[rgb(var(--warn-rgb)/0.35)] bg-[rgb(var(--warn-rgb)/0.06)] px-4 py-2.5 text-[13px] leading-6 text-[color:var(--ink-2)]">
-          You are viewing the bundled <strong>historical</strong> dataset (prices and headlines up to {fmtDate(asset.last_date)}). Nothing on this page is a live
-          market observation. Forecasts are made as of the last day in the data. Set <code className="font-mono">DATA_MODE=live</code> in the backend to extend it with live data.
-        </p>
-      )}
 
       {/* Controls: asset + date range, in one row above everything they filter */}
       <div className="panel flex flex-wrap items-center gap-x-5 gap-y-3 p-3 sm:px-4">
@@ -103,16 +108,16 @@ export function Dashboard() {
           </div>
           {preset === 'custom' && (
             <span className="flex flex-wrap items-center gap-2">
-              <input type="date" aria-label="Start date" className="field" value={custom.start ?? ''} min={asset?.first_date} max={asset?.last_date}
+              <input type="date" aria-label="Start date" className="field" value={custom.start ?? ''} min={asset?.first_date} max={research.data?.now.slice(0, 10)}
                 onChange={e => setCustom(c => ({ ...c, start: e.target.value || null }))} />
               <span className="text-[color:var(--ink-3)]">to</span>
-              <input type="date" aria-label="End date" className="field" value={custom.end ?? ''} min={asset?.first_date} max={asset?.last_date}
+              <input type="date" aria-label="End date" className="field" value={custom.end ?? ''} min={asset?.first_date} max={research.data?.now.slice(0, 10)}
                 onChange={e => setCustom(c => ({ ...c, end: e.target.value || null }))} />
             </span>
           )}
         </div>
         <div className="ml-auto flex items-center gap-2">
-          <Button size="sm" variant="secondary" onClick={() => { assets.mutate(); status.mutate(); }}>
+          <Button size="sm" variant="secondary" onClick={() => mutate(key => typeof key === 'string')}>
             Reload data
           </Button>
         </div>
@@ -124,7 +129,11 @@ export function Dashboard() {
       ) : !assets.data ? (
         <Loading height={130} />
       ) : (
-        <Overview asset={asset} status={status.data} />
+        <>
+          <Overview asset={asset} status={status.data} research={research.data} />
+          <Freshness symbol={symbol} data={research.data} error={research.error} retry={() => research.mutate()} />
+          <NewsPanel symbol={symbol} status={fresh?.news.status} />
+        </>
       )}
 
       {!customInvalid && (
@@ -151,29 +160,66 @@ function Card({ label, tag, children, foot }: { label: string; tag?: React.React
   );
 }
 
-function Overview({ asset, status }: { asset: AssetSummary | undefined; status: StatusResponse | undefined }) {
+const ROWS = [
+  ['prices', 'Daily closes'],
+  ['news', 'News headlines'],
+  ['forecast', 'Forecasts'],
+] as const;
+
+/** What is current, from the stored data itself. */
+function Freshness({ symbol, data, error, retry }: { symbol: string; data: ResearchStatus | undefined; error?: Error; retry: () => void }) {
+  if (error) return <ErrorBox error={error} onRetry={retry} />;
+  const a = data?.assets[symbol];
+  if (!data || !a) return <Loading height={120} />;
+  const detail = {
+    prices: a.prices.last_day ? <>UTC close of {fmtDate(a.prices.last_day)} from {a.prices.source}{a.prices.updated_at && <>, received {fmtDateTime(a.prices.updated_at)}</>}</> : 'No prices stored',
+    news: a.news.newest_at ? <>Newest headline {fmtDateTime(a.news.newest_at)}. Sources last answered {data.news_last_success_at ? fmtDateTime(data.news_last_success_at) : 'never'}. {fmtInt(a.news.last_7_days.total)} analysed in the last 7 days, {fmtInt(a.news.total)} in total</> : 'No headlines stored',
+    forecast: a.forecast.data_day ? <>Made from the close of {fmtDate(a.forecast.data_day)}. Models trained {fmtDateTime(data.model?.trained_at)}</> : 'No forecast yet',
+  };
+  const failed = data.news_sources.filter(s => s.status === 'error');
+  return (
+    <section className="panel p-4" aria-label="Data status">
+      <dl className="grid gap-x-6 gap-y-2.5 lg:grid-cols-3">
+        {ROWS.map(([key, label]) => (
+          <div key={key} className="min-w-0">
+            <dt className="flex items-center gap-2 text-[12.5px] font-semibold">{label} <StatusTag status={a[key].status} /></dt>
+            <dd className="mt-1 text-[12px] leading-5 text-[color:var(--ink-3)]">{detail[key]}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-3 text-[11.5px] leading-5 text-[color:var(--ink-3)]">
+        Live: newest completed UTC day, or news confirmed by a source within 6 hours. Cached: recent but not confirmed. Stale: older than that. Historical: over 30 days old.
+        {failed.length > 0 && <> Not answering at the last attempt: {failed.map(s => s.source.replace('rss:', '')).join(', ')}.</>}
+        {!data.collecting && <> Automatic updates are switched off on this server.</>}
+      </p>
+    </section>
+  );
+}
+
+function Overview({ asset, status, research }: { asset: AssetSummary | undefined; status: StatusResponse | undefined; research: ResearchStatus | undefined }) {
   const symbol = asset?.symbol ?? 'BTC';
   const forecast = useApi<ForecastResponse>(asset?.has_data ? `/forecasts/${symbol}/latest` : null);
   const lastDay = asset?.last_date;
-  const sent = useApi<SentimentDailyResponse>(lastDay ? `/sentiment/${symbol}/daily?start=${shiftDate(lastDay, 6)}&end=${lastDay}` : null);
+  const sent = useApi<SentimentDailyResponse>(lastDay ? `/sentiment/${symbol}/daily?start=${shiftDate(lastDay, 6)}` : null);
   const latestSent = sent.data?.rows.filter(r => r.n_records > 0).at(-1);
   const h1 = forecast.data?.horizons['1']?.primary;
   const h3 = forecast.data?.horizons['3']?.primary;
   const run = status?.latest_model_run;
+  const fresh = research?.assets[symbol];
+  const today = research?.now.slice(0, 10);
 
   if (asset && !asset.has_data) {
     return (
       <div className="panel p-5 text-[14px] text-[color:var(--ink-2)]">
-        <strong>{asset.name} ({asset.symbol})</strong> has no stored price data yet. The bundled sample covers BTC and ETH; {asset.symbol} becomes
-        available once live mode fetches its prices (see <Link className="text-[color:var(--accent-text)] hover:underline" href="/status">Data & model status</Link>).
+        <strong>{asset.name} ({asset.symbol})</strong> has no stored prices yet. They appear after the next successful update (see <Link className="text-[color:var(--accent-text)] hover:underline" href="/status">Data & model status</Link>).
       </div>
     );
   }
 
   const fc = (f: typeof h1, h: number) =>
     f ? (
-      <Card label={`Predicted ${h}-day return`} tag={<Tag tone="model">Model forecast</Tag>}
-        foot={<>{f.label} · for close of {fmtDate(f.target_date)}{f.is_primary && (f.model_name === 'zero' || f.model_name === 'hist_mean') ? ' · no model beat this baseline in validation' : ''}</>}>
+      <Card label={`Predicted ${h}-day return`} tag={forecast.data?.status === 'live' ? <Tag tone="model">Model forecast</Tag> : <StatusTag status={forecast.data?.status ?? 'unavailable'} />}
+        foot={<>{f.label} · made {fmtDate(f.feature_date)} for close of {fmtDate(f.target_date)}{f.is_primary && (f.model_name === 'zero' || f.model_name === 'hist_mean') ? ' · no trained model beat this baseline' : ''}</>}>
         <div className={`font-mono text-[22px] font-semibold tnum ${toneClass(f.predicted_return)}`}>{fmtPct(f.predicted_return, 2)}</div>
         <div className="text-[12px] text-[color:var(--ink-3)]">
           Scenario {fmtUsd(f.predicted_price)}
@@ -192,22 +238,22 @@ function Overview({ asset, status }: { asset: AssetSummary | undefined; status: 
         <div className="text-[20px] font-semibold">{asset?.name}</div>
         <div className="font-mono text-[12px] text-[color:var(--ink-3)]">{symbol} / USD</div>
       </Card>
-      <Card label="Latest daily close" tag={<Tag tone="observed">Observed</Tag>}
+      <Card label="Latest daily close" tag={fresh && <StatusTag status={fresh.prices.status} />}
         foot={<>UTC close of {fmtDate(asset?.last_date)} · source {asset?.source}</>}>
         <div className="font-mono text-[22px] font-semibold tnum">{fmtUsd(asset?.last_close)}</div>
         <div className={`font-mono text-[12.5px] tnum ${toneClass(asset?.change_1d)}`}>{fmtPct(asset?.change_1d)} vs previous close</div>
       </Card>
-      <Card label="Latest daily sentiment" tag={<Tag tone="observed">Observed</Tag>}
-        foot={latestSent ? <>{fmtDate(latestSent.date)} · {fmtInt(latestSent.n_records)} texts · {ENGINE_LABELS[sent.data?.engine ?? ''] ?? sent.data?.engine}</> : 'No scored texts in the last 7 days of data'}>
+      <Card label="Latest news sentiment" tag={fresh && <StatusTag status={fresh.news.status} />}
+        foot={latestSent ? <>{fmtDate(latestSent.date)}{latestSent.date === today ? ' (day not finished)' : ''} · {fmtInt(latestSent.n_records)} headlines · {ENGINE_LABELS[sent.data?.engine ?? ''] ?? sent.data?.engine}</> : 'No headlines in the last 7 days'}>
         <div className={`font-mono text-[22px] font-semibold tnum ${toneClass(latestSent?.sent_mean)}`}>{fmtSigned(latestSent?.sent_mean)}</div>
         <div className="text-[12px] text-[color:var(--ink-3)]">scale −1 (negative) to +1 (positive)</div>
       </Card>
       {fc(h1, 1)}
       {fc(h3, 3)}
       <Card label="Model status" tag={status?.training_in_progress || status?.pipeline.running ? <Tag tone="warn">Running</Tag> : run?.status === 'completed' ? <Tag tone="live">Trained</Tag> : <Tag tone="warn">Not trained</Tag>}
-        foot={<>Data cutoff {fmtDate(h1?.feature_date)} · <Link href="/status" className="hover:underline">details</Link></>}>
-        <div className="text-[13px] leading-5 text-[color:var(--ink-2)]">Last run {fmtDateTime(run?.created_at)}</div>
-        <div className="text-[12px] text-[color:var(--ink-3)]">Last data update {fmtDateTime(status?.last_success?.market)}</div>
+        foot={<>Retrained weekly · <Link href="/status" className="hover:underline">details</Link></>}>
+        <div className="text-[13px] leading-5 text-[color:var(--ink-2)]">Trained {fmtDateTime(run?.created_at)}</div>
+        <div className="text-[12px] text-[color:var(--ink-3)]">Data updated {fmtDateTime(fresh?.prices.updated_at)}</div>
       </Card>
     </div>
   );
