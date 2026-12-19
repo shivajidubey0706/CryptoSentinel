@@ -1,7 +1,8 @@
 'use client';
 
 import { Tag } from '@/components/dashboard/Panel';
-import { fmtDate, fmtDateTime, fmtPct, fmtUsd, toneClass } from '@/lib/format';
+import { PredictionRange } from '@/components/predictions/PredictionRange';
+import { fmtDate, fmtDateTime, fmtPct, fmtUsd } from '@/lib/format';
 import type { HorizonPrediction } from '@/lib/market';
 import { MODEL_NAMES } from '@/lib/market';
 
@@ -69,22 +70,19 @@ export function ForecastCard({ h, compact = false }: { h: HorizonPrediction; com
     <div className="panel flex flex-col gap-3 p-4">
       <div className="flex items-center justify-between gap-2">
         <span className="text-[13px] font-semibold">{title}</span>
-        {f.status === 'stale' ? <Tag tone="warn">Stale</Tag> : <Tag tone="model">Model estimate</Tag>}
+        {f.status === 'stale' ? <Tag tone="warn">Stale</Tag> : <Tag tone="model">{f.baseline_selected ? 'Baseline estimate' : 'Model estimate'}</Tag>}
       </div>
       <StaleForecast h={h} />
-      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <span className={`font-mono text-[26px] font-semibold tnum ${toneClass(f.predicted_return)}`}>{fmtPct(f.predicted_return, 2)}</span>
-        <span className="font-mono text-[14px] text-[color:var(--ink-2)] tnum">≈ {fmtUsd(f.predicted_price)}</span>
-      </div>
+      <PredictionRange h={h} />
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[12.5px] leading-5 [&>dd]:text-right [&>dd]:text-[color:var(--ink-2)] [&>dt]:text-[color:var(--ink-3)]">
         <dt>Reference price</dt><dd><span className="font-mono tnum">{fmtUsd(f.reference_price)}</span> · close of {fmtDate(f.feature_date)}</dd>
         <dt>Forecast for</dt><dd>close of {fmtDate(f.target_date)}, UTC</dd>
-        <dt>80% range</dt><dd><span className="font-mono tnum">{fmtUsd(f.lower_price)} – {fmtUsd(f.upper_price)}</span> ({fmtPct(f.lower_return, 1)} to {fmtPct(f.upper_return, 1)})</dd>
         <dt>Model trained</dt><dd>{fmtDateTime(h.model.created_at)}{h.model.trained_through && <> on data to {fmtDate(h.model.trained_through)}</>}</dd>
       </dl>
       <div className="text-[12.5px] text-[color:var(--ink-2)]">
-        Probability of a rise: <span className="font-mono">{fmtPct(f.p_up, 0, false)}</span>
-        {f.classifier_is_baseline && <span className="text-[color:var(--ink-3)]"> (historical base rate: no direction model beat it)</span>}
+        {f.classifier_is_baseline
+          ? <>Direction: no forecast. The price rose in <span className="font-mono">{fmtPct(f.p_up, 0, false)}</span> of past {h.horizon}-day periods, and no direction model beat that simple share.</>
+          : <>Probability of a rise: <span className="font-mono">{fmtPct(f.p_up, 0, false)}</span></>}
       </div>
       {f.baseline_selected && (
         <p className="rounded-lg bg-[rgb(var(--warn-rgb)/0.08)] px-3 py-2 text-[12.5px] leading-5 text-[color:var(--ink-2)]">

@@ -8,8 +8,9 @@ import { TimeSeriesChart, type SeriesSpec } from '@/components/charts/TimeSeries
 import { Empty, ErrorBox, Loading, Panel } from '@/components/dashboard/Panel';
 import { PageHeader } from '@/components/market/bits';
 import { ForecastCard } from '@/components/predictions/ForecastCard';
+import { rangeRecord } from '@/components/predictions/PredictionRange';
 import { useApi } from '@/lib/api';
-import { fmtDate, fmtNum, fmtPct, toneClass } from '@/lib/format';
+import { fmtDate, fmtNum, fmtPct, fmtUsd, toneClass } from '@/lib/format';
 import type { ClfMetrics, HorizonPrediction, ModelsResponse, OosResponse, PredictionDetail, PredictionsOverview, RegMetrics } from '@/lib/market';
 import { MODEL_NAMES } from '@/lib/market';
 
@@ -34,14 +35,15 @@ export function PredictionsView() {
   return (
     <div className="space-y-5">
       <PageHeader kicker="Predictions" title="Price-model forecasts"
-        sub={<>Forecasts of the next 1-day and 7-day return from models trained on real daily candles, shown next to how they performed out of sample. <Link href="/help#methodology" className="text-[color:var(--accent-text)] hover:underline">How they are made →</Link></>} />
+        sub={<>How far each coin&apos;s price could move over the next 1 and 7 days, based on the size of recent forecast errors, with the forecast itself and how both performed out of sample. <Link href="/help#methodology" className="text-[color:var(--accent-text)] hover:underline">How they are made →</Link></>} />
 
       <div className="rounded-xl border border-[rgb(var(--warn-rgb)/0.35)] bg-[rgb(var(--warn-rgb)/0.06)] px-4 py-3 text-[13px] leading-6 text-[color:var(--ink-2)]">
         <strong>Read this first.</strong>{' '}
         {models.data && (sigBetter === 0
           ? <>On the held-out test year, none of the {all.length} models was significantly more accurate than simply predicting “no change”. </>
           : <>On the held-out test year, only {sigBetter} of {all.length} models were significantly more accurate than predicting “no change”. </>)}
-        Forecasts are statistical estimates for research and education, not trading advice. <Link href="/risk" className="underline">Risk disclosure</Link>
+        These forecasts cannot reliably tell you where the price is going. The useful part is the 80% range: it shows how large moves of that length have recently been. It is not a guarantee, and about 1 time in 5 the price is expected to end outside it.{' '}
+        For research and education, not trading advice. <Link href="/risk" className="underline">Risk disclosure</Link>
       </div>
 
       {stale.length > 0 && (
@@ -57,8 +59,8 @@ export function PredictionsView() {
               <thead>
                 <tr>
                   <th>Coin</th>
-                  {overview.data.horizons.map(h => <th key={h} className="num">{h}-day forecast</th>)}
-                  {overview.data.horizons.map(h => <th key={`r${h}`} className="num hidden md:table-cell">{h}-day test error vs no-change</th>)}
+                  {overview.data.horizons.map(h => <th key={h} className="num">{h}-day 80% range</th>)}
+                  {overview.data.horizons.map(h => <th key={`r${h}`} className="num hidden lg:table-cell">{h}-day error vs no-change</th>)}
                   <th className="hidden lg:table-cell">Signal</th>
                 </tr>
               </thead>
@@ -69,12 +71,23 @@ export function PredictionsView() {
                     <td><button type="button" className="font-semibold text-[color:var(--fg)] hover:underline" onClick={() => select(c.symbol)}>{c.name}</button> <span className="font-mono text-[11.5px] text-[color:var(--ink-3)]">{c.symbol}</span></td>
                     {overview.data!.horizons.map(h => {
                       const x = c.horizons[String(h)];
-                      return <td key={h} className={`num ${toneClass(x?.forecast?.predicted_return)}`}>{x?.forecast ? fmtPct(x.forecast.predicted_return, 2) : '–'}</td>;
+                      const f = x?.forecast;
+                      const held = all.find(a => a.symbol === c.symbol && a.horizon === h)?.live_interval_coverage_test;
+                      return (
+                        <td key={h} className="num">
+                          {f ? <>
+                            <span className="block font-semibold text-[color:var(--fg)]">{fmtPct(f.lower_return, 1)} to {fmtPct(f.upper_return, 1)}</span>
+                            <span className="hidden text-[11.5px] text-[color:var(--ink-2)] sm:block">{fmtUsd(f.lower_price)} – {fmtUsd(f.upper_price)}</span>
+                            <span className="block text-[11.5px] text-[color:var(--ink-2)]">forecast {fmtPct(f.predicted_return, 2)}</span>
+                            {held != null && <span className="block text-[11.5px] text-[color:var(--ink-3)]">range held {fmtPct(held, 0, false)}</span>}
+                          </> : '–'}
+                        </td>
+                      );
                     })}
                     {overview.data!.horizons.map(h => {
                       const x = c.horizons[String(h)];
                       const r = x?.test_rmse && x.test_rmse_no_change ? x.test_rmse / x.test_rmse_no_change - 1 : null;
-                      return <td key={`r${h}`} className="num hidden md:table-cell">{r == null ? '–' : `${r > 0 ? '+' : ''}${(r * 100).toFixed(1)}%`}</td>;
+                      return <td key={`r${h}`} className="num hidden lg:table-cell">{r == null ? '–' : `${r > 0 ? '+' : ''}${(r * 100).toFixed(1)}%`}</td>;
                     })}
                     <td className="hidden lg:table-cell text-[12px]">{Object.values(c.horizons).some(x => x.signal_status === 'research_signal') ? 'Research signal' : 'None supported'}</td>
                   </tr>
@@ -83,7 +96,7 @@ export function PredictionsView() {
             </table>
           </div>
           <p className="border-t border-[color:var(--line)] px-4 py-2.5 text-[11.5px] text-[color:var(--ink-3)]">
-            “Test error vs no-change”: RMSE of the selected model on the held-out final year relative to always predicting 0%. Positive = worse than no-change; 0% = the model <em>is</em> the no-change baseline.
+            “Range held”: share of test-year days on which a range made this way contained the actual close; the aim is 80%. “Error vs no-change”: RMSE of the selected model on the held-out final year relative to always predicting 0%. Positive = worse than no-change; 0% = the model <em>is</em> the no-change baseline.
           </p>
         </section>
       )}
@@ -92,7 +105,7 @@ export function PredictionsView() {
         <div key={coin} className="view-fade space-y-5">
           <h2 className="text-[20px] font-semibold tracking-[-0.01em]">{detail.data.name} <span className="font-mono text-[14px] text-[color:var(--ink-3)]">{coin}</span>
             <Link href={`/coins/${coin}`} className="ml-3 text-[12.5px] font-normal text-[color:var(--accent-text)] hover:underline">Market data →</Link></h2>
-          <Panel title="Recent closes and the latest forecast" sub="Solid: what happened. Dashed with shaded range: what the model expects. The range is where similar past errors fell 80% of the time.">
+          <Panel title="Recent closes and the 80% range" sub="Solid line: what happened. Shaded area: the 80% range, sized so that it would have held 80% of the model's last 365 out-of-sample errors. Dashed line: the forecast. The range does not react to today's news or to a sudden change in volatility.">
             <ForecastChart symbol={coin} horizons={detail.data.horizons} />
           </Panel>
           <div className="grid gap-4 lg:grid-cols-2">
@@ -158,8 +171,10 @@ function HorizonEvaluation({ symbol, h }: { symbol: string; h: HorizonPrediction
           </table>
           {ev.interval && (
             <p className="text-[12.5px] leading-5 text-[color:var(--ink-2)]">
-              80% range coverage on the test year: <span className="font-mono">{fmtPct(ev.interval.live_test_coverage ?? ev.interval.test_coverage, 1, false)}</span>
-              <span className="text-[color:var(--ink-3)]"> (target 80%; higher means the range was wider than needed).</span>
+              {rangeRecord(ev)
+                ? <>80% range coverage on the test year: <span className="font-mono">{fmtPct(ev.interval.live_test_coverage, 1, false)}</span>
+                  <span className="text-[color:var(--ink-3)]"> (aim 80%; higher means wider than needed, lower means too narrow).</span></>
+                : <>80% range coverage on the test year: not measured for this model version.</>}
             </p>
           )}
           {h.live_track_record && (

@@ -99,7 +99,7 @@ function ModelRow({ m, active, onSelect }: { m: ModelSummary; active: boolean; o
       <td className="num">{rel(testRel)}</td>
       <td className="num hidden md:table-cell">{fmtPct(m.direction_acc_test, 1, false)}</td>
       <td className="num hidden md:table-cell">{fmtPct(m.up_share_test, 1, false)}</td>
-      <td className="num hidden lg:table-cell">{fmtPct(m.live_interval_coverage_test ?? m.interval_coverage_test, 0, false)}</td>
+      <td className="num hidden lg:table-cell">{fmtPct(m.live_interval_coverage_test, 0, false)}</td>
       <td className="num hidden lg:table-cell">{m.dm_p_test == null ? '–' : `${fmtNum(m.dm_p_test, 3)} ${(m.dm_stat_test ?? 0) < 0 ? '↑' : '↓'}`}</td>
     </tr>
   );
