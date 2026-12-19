@@ -47,7 +47,9 @@ A coin row has separate blocks so different measures are never mixed up:
 | `GET /api/v1/predictions/{symbol}` | – | Per horizon: model version and ranges, forecast (return, implied price, 80% range, P(up)), evaluation vs baselines, research signal with its checks, recent stored predictions with realised outcomes, live track record |
 | `GET /api/v1/price-models` | – | Summary metrics of every active model |
 | `GET /api/v1/price-models/performance` | `symbol`, `horizon` | Full stored metrics and metadata for one model |
-| `GET /api/v1/price-models/{symbol}/oos` | `horizon`, `segment` = validation·test | Walk-forward out-of-sample predictions behind the metrics |
+| `GET /api/v1/price-models/{symbol}/oos` | `horizon`, `segment` = validation·test | Walk-forward out-of-sample predictions behind the metrics. `date` = last day used, `target_date` = day forecast |
+
+`status: "current"` means the newest completed candle was available. `constant_forecast: true` means a baseline is selected, so the predicted return changes only when models are retrained. `history` lists each day once; forecasts stored after their target day closed have `made_before_outcome: false` and do not count in the live track record.
 
 Inference runs only when a newer candle exists than the last stored prediction; nothing is retrained on a request.
 

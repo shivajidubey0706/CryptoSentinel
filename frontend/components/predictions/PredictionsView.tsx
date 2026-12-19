@@ -158,7 +158,7 @@ function HorizonEvaluation({ symbol, h }: { symbol: string; h: HorizonPrediction
           </table>
           {ev.interval && (
             <p className="text-[12.5px] leading-5 text-[color:var(--ink-2)]">
-              80% interval coverage on the test year: <span className="font-mono">{fmtPct(ev.interval.test_coverage, 1, false)}</span>
+              80% range coverage on the test year: <span className="font-mono">{fmtPct(ev.interval.live_test_coverage ?? ev.interval.test_coverage, 1, false)}</span>
               <span className="text-[color:var(--ink-3)]"> (target 80%; higher means the range was wider than needed).</span>
             </p>
           )}
@@ -178,7 +178,7 @@ function HorizonEvaluation({ symbol, h }: { symbol: string; h: HorizonPrediction
                   <td className="font-mono">{p.feature_date}</td><td className="font-mono">{p.target_date}</td>
                   <td className={`num ${toneClass(p.predicted_return)}`}>{fmtPct(p.predicted_return, 2)}</td>
                   <td className="num">{fmtPct(p.lower_return, 1)} … {fmtPct(p.upper_return, 1)}</td>
-                  <td className={`num ${toneClass(p.realized_return)}`}>{p.realized_return == null ? 'pending' : fmtPct(p.realized_return, 2)}</td>
+                  <td className={`num ${toneClass(p.realized_return)}`}>{p.realized_return == null ? 'pending' : fmtPct(p.realized_return, 2)}{p.made_before_outcome === false && <span className="text-[color:var(--ink-3)]" title="Stored after the target day had closed, so it is not counted in the track record"> (late)</span>}</td>
                   <td className="text-[12px]">{MODEL_NAMES[p.regressor]} <span className="font-mono text-[10.5px] text-[color:var(--ink-4)]">{p.version.replace(/^pm-/, '').slice(0, 15)}</span></td>
                 </tr>
               ))}

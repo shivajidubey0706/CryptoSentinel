@@ -34,7 +34,7 @@ All are computed on the complete calendar index, so a shift of *k* rows is exact
 
 | Kind | Models |
 | --- | --- |
-| Return (regression) | `zero` (no change), `hist_mean` (training mean), `ridge` (RidgeCV, α ∈ logspace(−1, 4, 30), median imputation + missing flags + standard scaling), `hgb` (HistGradientBoostingRegressor: 150 iterations, lr 0.03, depth 3, min leaf 40, L2 1.0) |
+| Return (regression) | `zero` (no change), `hist_mean` (training mean), `ridge` (RidgeCV; 1 day: α ∈ logspace(−1, 4, 30), leave-one-out; 7 days: α ∈ logspace(−1, 6, 15), five time-ordered folds with a 7-row gap; median imputation + missing flags + standard scaling), `hgb` (HistGradientBoostingRegressor, lr 0.03; 1 day: 150 iterations, depth 3, min leaf 40, L2 1; 7 days: 50 iterations, depth 2, min leaf 200, L2 10) |
 | Direction (classification) | `base_rate` (training up-share), `logit` (L2, C = 0.05, same preprocessing), `hgb_clf` (same settings as `hgb`) |
 
 Deep learning was not added: with ~1,300–3,400 daily rows per coin and no linear or boosted model significantly beating a no-change forecast, an LSTM is not justified. Adding one would need the same evaluation and would only be reported if it won.
@@ -45,9 +45,10 @@ Deep learning was not added: with ~1,300–3,400 daily rows per coin and no line
 2. Out-of-sample predictions start `PM_MIN_TRAIN_DAYS` (365) after the first usable row. Expanding walk-forward with a refit every 30 days. A block starting at day *s* trains only on rows with *t* ≤ *s* − *h*: their targets were fully observed at *s*. This **embargo** stops overlapping 7-day labels leaking (tested by `test_walk_forward_embargo_and_segments`).
 3. Imputation and scaling are fitted inside each pipeline, on that refit's training rows only.
    Validation rows whose *h*-day target reaches into the test period are **purged** (`test_validation_targets_never_reach_into_the_test_period`). Before pm-1.1.0 the last validation targets were computed from the first test-period prices.
-4. **Selection** uses validation predictions only (out-of-sample days before the test period). The best baseline is the default. An ML model replaces it only if its validation loss (squared error for returns, Brier score for direction) is lower **and** the difference is significant (Diebold–Mariano, p < 0.05). Before pm-1.1.0 any lead, however small, was enough; the 0.02–0.19% leads that this let through did not hold up on test data. `test_selection_ignores_test_period` makes the model perfect on test only and checks the selection and interval do not change.
+4. **Selection** uses validation predictions only (out-of-sample days before the test period). The default is `zero` (no change), or `base_rate` for direction. `hist_mean` or an ML model replaces it only if its validation loss (squared error for returns, Brier score for direction) is lower **and** the difference is significant (Diebold–Mariano, p < 0.05). Before pm-1.1.0 any lead, however small, was enough; the 0.02–0.19% leads that this let through did not hold up on test data. `test_selection_ignores_test_period` makes the model perfect on test only and checks the selection and interval do not change.
 5. The **test period** is predicted by the same walk-forward but never influences any choice. It is the final, untouched estimate.
 6. **80% interval**: 10th–90th percentile of the selected model's validation residuals; coverage is then measured on test.
+   The range shown to visitors uses the last 365 out-of-sample errors instead; `live_test_coverage` measures that range the same way on test.
 7. **Diebold–Mariano** test (squared errors, Newey–West variance with *h*−1 lags, Harvey–Leybourne–Newbold correction) of the best non-baseline model against no-change on the test period.
 8. **Regimes**: test RMSE split by high/low volatility (30-day volatility above/below the median of all *earlier* days; no look-ahead).
 9. **Research backtest** (1-day horizon only, non-overlapping): hold the coin for the next day when the best ML model predicts a return above the round-trip cost, else hold cash. 10 bps fee + 5 bps slippage per side on every position change; long-only, no leverage; compared with buy-and-hold (one entry cost) on validation and test separately.
@@ -57,6 +58,8 @@ After evaluation, the selected return and direction models (and the best ML regr
 Models are retrained only by `python scripts/pipeline.py train-price-models`, the `POST /api/v1/jobs/train-price-models` job, or the weekly scheduler. Page loads never train.
 
 ## 5. Results of the reference run
+
+> These are the results of code `pm-1.1.0`. Section 5a describes what `pm-1.2.0` changed.
 
 Run `pm-20261217T174424Z-3204e8`, code `pm-1.1.0`, trained 17 Dec 2026 on Binance daily candles up to 2026-12-16. For BTC, 1 day: validation 2018-09-11 → 2025-12-14, test 2025-12-16 → 2026-12-15. For 7 days: validation to 2025-12-02, test 2025-12-10 → 2026-12-09.
 
@@ -112,6 +115,23 @@ Ratios are RMSE divided by the RMSE of always predicting no change: below 1 is b
 - **Live check:** the 36 forecasts stored on 24 Oct 2026 have matured. All 36 fell inside their 80% range, and their average error was slightly higher than predicting no change (1.46% against 1.45% at 1 day, 5.55% against 4.95% at 7 days). All came from one date, so this is a small, correlated sample.
 
 Daily price and volume history carries little usable information about the next 1–7 days for these coins. The site reports that rather than presenting the forecasts as reliable. An LSTM or XGBoost would face the same test; neither was added, because the existing boosted models already lose to the baseline by overfitting.
+
+## 5a. Changes in pm-1.2.0
+
+Run `pm-20261219T165526Z-23e3f6`, trained locally on the same candles and scored on the same days as the reference run.
+
+- **Default forecast.** The historical mean used to be selected on any lower validation error. Its lead was never significant (BTC p = 0.69 at 1 day, 0.72 at 7 days), so "no change" is now the default. All 36 selected forecasts are 0%.
+- **7-day tuning.** Leave-one-out tuning was misled by overlapping 7-day targets and shrank far too little.
+- **Evidence checks.** "Beats no change" now requires significance, and the backtest must also beat cash. The signal needs all four checks.
+
+| 7 days, RMSE / no-change, median of 18 coins | Validation before | Validation after | Test before | Test after |
+|---|---|---|---|---|
+| Ridge | 1.182 | 1.004 | 1.022 | 1.018 |
+| Gradient boosting | 1.090 | 1.015 | 1.033 | 1.017 |
+
+**Not everything improved.** On the test year the 7-day ridge got worse for 9 of 18 coins, including BTC (0.974 → 1.017) and ETH (0.996 → 1.026); the earlier BTC lead was not significant (p = 0.22). No ML model significantly beats no change on validation or test.
+
+**The test year is no longer untouched.** The test results of pm-1.1.0 were known when these rules were changed. The reasons come from validation data and from the overlap of the targets, but only new live forecasts are a fully independent check.
 
 ## 6. Reproducing
 

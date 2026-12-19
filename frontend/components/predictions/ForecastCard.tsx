@@ -6,9 +6,10 @@ import type { HorizonPrediction } from '@/lib/market';
 import { MODEL_NAMES } from '@/lib/market';
 
 const CHECK_LABELS: Record<string, string> = {
-  beats_no_change_on_validation: 'Beats a no-change forecast on validation data',
-  significant_on_test: 'Significantly more accurate than no-change on the untouched test year (DM test, p < 0.05)',
+  beats_no_change_on_validation: 'Significantly more accurate than no-change on validation data (DM test, p < 0.05)',
+  significant_on_test: 'Significantly more accurate than no-change on the test year (DM test, p < 0.05)',
   backtest_beats_buy_and_hold_on_test: 'Cost-aware backtest beats buy-and-hold on the test year',
+  backtest_beats_cash_on_test: 'Cost-aware backtest earns more than holding cash on the test year',
 };
 
 export function SignalBox({ h }: { h: HorizonPrediction }) {
@@ -88,6 +89,7 @@ export function ForecastCard({ h, compact = false }: { h: HorizonPrediction; com
       {f.baseline_selected && (
         <p className="rounded-lg bg-[rgb(var(--warn-rgb)/0.08)] px-3 py-2 text-[12.5px] leading-5 text-[color:var(--ink-2)]">
           <strong>{MODEL_NAMES[f.regressor]} selected.</strong> No machine-learning model beat it by a statistically significant margin on validation data, so this forecast is the baseline itself.
+          {f.constant_forecast && <> The predicted change stays the same until the next retraining; only the reference price follows the market.</>}
         </p>
       )}
       {!compact && <SignalBox h={h} />}
