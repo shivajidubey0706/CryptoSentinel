@@ -1,5 +1,4 @@
 # CryptoSentinel
-<<<<<<< HEAD
 
 **Cryptocurrency market data you can verify, and forecasts that show their track record.**
 
@@ -7,7 +6,7 @@ CryptoSentinel is a full-stack crypto analytics platform:
 
 - **Real market data** for 18 coins: completed daily candles from Binance back to each pair's listing (Coinbase as fallback), live 24 h exchange tickers with trade counts, and CoinGecko market cap, supply and market-wide volume. Every value carries its provider, timestamp and a live / cached / stale label. Nothing is synthesised.
 - **Charts, indicators and risk**: candlesticks with exchange volume, SMA/EMA, RSI, MACD, realised volatility, drawdowns, historical VaR/CVaR, beta to BTC and stress scenarios.
-- **Price models** for 1-day and 7-day returns, evaluated by walk-forward validation against naive baselines on an untouched test year, with versioned artefacts, stored predictions and their realised outcomes.
+- **Price models** for 1-day and 7-day returns, evaluated by walk-forward validation against naive baselines on a held-out test year, with versioned artefacts, stored predictions and their realised outcomes.
 - **Accounts**: sign-up / sign-in with scrypt-hashed passwords, server-side sessions, CSRF protection, a saved watchlist and preferences.
 - **Ask AI**: a chat assistant (Anthropic, default `claude-opus-5-5`, or any OpenAI-compatible API; key kept on the server) that answers from this site's verified data and says when data is missing. Optional: paste a key into `backend/.env` (picked up without a restart); without one the panel says it is not configured.
 - **A sentiment research study** (the project's original question): does aggregated daily news sentiment help predict 1–3 day BTC, ETH and SOL returns? It uses current exchange candles and real headlines, each shown with its publisher, time and link.
@@ -113,7 +112,7 @@ No key is required for the core site. Ask AI needs `ANTHROPIC_API_KEY` or `OPENA
 ## 6. Tests
 
 ```bash
-cd backend && python -m pytest -q tests         # 107 tests
+cd backend && python -m pytest -q tests         # PostgreSQL tests need TEST_DATABASE_URL
 cd frontend && npm run typecheck && npm run lint && npm run build
 ```
 
@@ -244,6 +243,3 @@ Every forecast row stores asset, creation time, horizon, model, run id (the mode
 - The engine gives a score from −1 to +1, not a probability, so no confidence is shown.
 - FinBERT support is implemented but optional, and wasn't run in the reference environment.
 - The CryptoPanic and Reddit adapters have never been run against the real services (no keys). Binance, CoinGecko, RSS and GDELT have.
-=======
-CryptoSentinel – An AI-powered cryptocurrency sentiment analysis platform that analyzes Bitcoin (BTC) and Ethereum (ETH) market sentiment using NLP and historical data visualization to uncover market trends and insights.
->>>>>>> fc1e5da86601f5b69081095452fcfc6afb277fc9
