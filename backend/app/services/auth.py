@@ -25,7 +25,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
 from app.config import settings
-from app.db import get_conn, utc_now
+from app.db import get_account_conn, utc_now
 
 log = logging.getLogger("cryptosentinel.auth")
 
@@ -128,20 +128,20 @@ def register(email: str, password: str, display_name: str | None) -> dict:
     email = validate_email(email)
     validate_password(password, email)
     name = (display_name or "").strip()[:60] or None
-    with get_conn() as conn:
-        if conn.execute("SELECT 1 FROM users WHERE email=?", (email,)).fetchone():
-            raise AuthError("An account with this e-mail already exists.", 409)
-        uid = conn.execute(
-            "INSERT INTO users(email, password_hash, display_name, created_at) VALUES (?,?,?,?)",
+    with get_account_conn() as conn:
+        row = conn.execute(
+            "INSERT INTO users(email, password_hash, display_name, created_at) VALUES (?,?,?,?) "
+            "ON CONFLICT(email) DO NOTHING RETURNING *",
             (email, hash_password(password), name, utc_now()),
-        ).lastrowid
-        row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+        ).fetchone()
+        if row is None:
+            raise AuthError("An account with this e-mail already exists.", 409)
     return public_user(row)
 
 
 def authenticate(email: str, password: str) -> dict:
     email = (email or "").strip().lower()
-    with get_conn() as conn:
+    with get_account_conn() as conn:
         row = conn.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
     if row is None:
         _burn_time(password)
@@ -151,11 +151,11 @@ def authenticate(email: str, password: str) -> dict:
     if not verify_password(password, row["password_hash"]):
         failed = row["failed_logins"] + 1
         locked = _iso(_now() + timedelta(minutes=LOCK_MINUTES)) if failed >= MAX_FAILED else None
-        with get_conn() as conn:
+        with get_account_conn() as conn:
             conn.execute("UPDATE users SET failed_logins=?, locked_until=? WHERE id=?",
                          (0 if locked else failed, locked, row["id"]))
         raise AuthError("Invalid e-mail or password.", 401)
-    with get_conn() as conn:
+    with get_account_conn() as conn:
         new_hash = hash_password(password) if needs_rehash(row["password_hash"]) else row["password_hash"]
         conn.execute("UPDATE users SET failed_logins=0, locked_until=NULL, last_login_at=?, password_hash=? WHERE id=?",
                      (utc_now(), new_hash, row["id"]))
@@ -168,7 +168,7 @@ def create_session(user_id: int) -> tuple[str, str, datetime]:
     token = secrets.token_urlsafe(32)
     csrf = secrets.token_urlsafe(24)
     expires = _now() + timedelta(days=settings.session_days)
-    with get_conn() as conn:
+    with get_account_conn() as conn:
         conn.execute("DELETE FROM sessions WHERE expires_at < ?", (utc_now(),))
         conn.execute("INSERT INTO sessions(token_hash, user_id, csrf_token, created_at, expires_at, last_seen_at) VALUES (?,?,?,?,?,?)",
                      (_token_hash(token), user_id, csrf, utc_now(), _iso(expires), utc_now()))
@@ -181,7 +181,7 @@ def session_user(token: str | None) -> tuple[dict, str] | None:
     if not token or len(token) > 200:
         return None
     th = _token_hash(token)
-    with get_conn() as conn:
+    with get_account_conn() as conn:
         row = conn.execute(
             """SELECT u.*, s.csrf_token, s.expires_at, s.last_seen_at FROM sessions s JOIN users u ON u.id = s.user_id
                WHERE s.token_hash=?""", (th,)).fetchone()
@@ -199,32 +199,32 @@ def session_user(token: str | None) -> tuple[dict, str] | None:
 
 def end_session(token: str | None) -> None:
     if token:
-        with get_conn() as conn:
+        with get_account_conn() as conn:
             conn.execute("DELETE FROM sessions WHERE token_hash=?", (_token_hash(token),))
 
 
 def end_all_sessions(user_id: int) -> None:
-    with get_conn() as conn:
+    with get_account_conn() as conn:
         conn.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
 
 
 def change_password(user_id: int, current: str, new: str) -> None:
-    with get_conn() as conn:
+    with get_account_conn() as conn:
         row = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
     if not row or not verify_password(current, row["password_hash"]):
         raise AuthError("Current password is incorrect.", 403)
     validate_password(new, row["email"])
-    with get_conn() as conn:
+    with get_account_conn() as conn:
         conn.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(new), user_id))
     end_all_sessions(user_id)
 
 
 def delete_account(user_id: int, password: str) -> None:
-    with get_conn() as conn:
+    with get_account_conn() as conn:
         row = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
     if not row or not verify_password(password, row["password_hash"]):
         raise AuthError("Password is incorrect.", 403)
-    with get_conn() as conn:
+    with get_account_conn() as conn:
         conn.execute("DELETE FROM users WHERE id=?", (user_id,))
 
 
@@ -248,12 +248,12 @@ def _send_email(to: str, subject: str, body: str) -> None:
 def request_reset(email: str) -> None:
     """Always behaves the same whether or not the account exists."""
     email = (email or "").strip().lower()
-    with get_conn() as conn:
+    with get_account_conn() as conn:
         row = conn.execute("SELECT id FROM users WHERE email=?", (email,)).fetchone()
     if row is None:
         return
     token = secrets.token_urlsafe(32)
-    with get_conn() as conn:
+    with get_account_conn() as conn:
         conn.execute("DELETE FROM password_resets WHERE user_id=? OR expires_at < ?", (row["id"], utc_now()))
         conn.execute("INSERT INTO password_resets(token_hash, user_id, created_at, expires_at) VALUES (?,?,?,?)",
                      (_token_hash(token), row["id"], utc_now(), _iso(_now() + timedelta(minutes=RESET_MINUTES))))
@@ -271,14 +271,14 @@ def request_reset(email: str) -> None:
 
 def confirm_reset(token: str, new_password: str) -> None:
     th = _token_hash(token or "")
-    with get_conn() as conn:
+    with get_account_conn() as conn:
         row = conn.execute(
             "SELECT r.user_id, u.email FROM password_resets r JOIN users u ON u.id=r.user_id "
             "WHERE r.token_hash=? AND r.used_at IS NULL AND r.expires_at > ?", (th, utc_now())).fetchone()
     if row is None:
         raise AuthError("This reset link is invalid or has expired.", 400)
     validate_password(new_password, row["email"])
-    with get_conn() as conn:
+    with get_account_conn() as conn:
         conn.execute("UPDATE users SET password_hash=?, failed_logins=0, locked_until=NULL WHERE id=?",
                      (hash_password(new_password), row["user_id"]))
         conn.execute("UPDATE password_resets SET used_at=? WHERE token_hash=?", (utc_now(), th))

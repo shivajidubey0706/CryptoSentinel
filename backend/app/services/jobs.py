@@ -54,6 +54,9 @@ class JobRun:
                 (utc_now(), self.status, self.n_inserted, self.n_updated,
                  json.dumps(self.details, default=str)[:20000], self.error, self.id),
             )
+        if self.job not in {"quotes", "snapshots"}:  # these run every minute; they are saved with the next job
+            from app.services import sync
+            sync.save_soon()
         return False
 
 

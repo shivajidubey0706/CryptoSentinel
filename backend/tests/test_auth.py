@@ -10,8 +10,11 @@ H = {"X-Requested-With": "CryptoSentinel"}
 PW = "correct horse battery"
 
 
-@pytest.fixture()
-def client(temp_db, monkeypatch, no_rate_limit):
+@pytest.fixture(params=["sqlite", "postgres"])
+def client(request, temp_db, monkeypatch, no_rate_limit):
+    """Every account test runs on both databases."""
+    if request.param == "postgres":
+        request.getfixturevalue("postgres")
     patch_settings(monkeypatch, scrypt_n=2**12)  # fast hashing in tests only
     import main
 

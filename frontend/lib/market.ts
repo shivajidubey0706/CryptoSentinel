@@ -156,7 +156,8 @@ export type DataStatus = {
     mode: 'in_api_process' | 'external_worker' | 'not_scheduled'; mode_note: string; scheduled_runs_recorded: number; last_scheduled_run_at: string | null };
   price_models: { active_versions: { version: string; created_at: string; n_models: number }[]; latest_prediction_at: string | null; predictions_stored: number;
     status: { active: number; evaluated: number; artefacts_present: number; baseline_selected: number; predictions_current: number; trained_at: string | null } };
-  storage: { database_created_at: string | null; seed: { at: string; bundle_created_at: string; candles_through: string } | null };
+  storage: { database_created_at: string | null; seed: { at: string; bundle_created_at: string; candles_through: string } | null;
+    permanent?: { configured: boolean; ok?: boolean; last_success_at?: string | null; rows_waiting?: number } };
   jobs_protected: boolean; job_endpoints: { state: 'protected' | 'disabled'; detail: string }; coins: string[];
 };
 
