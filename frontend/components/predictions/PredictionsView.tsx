@@ -39,8 +39,8 @@ export function PredictionsView() {
       <div className="rounded-xl border border-[rgb(var(--warn-rgb)/0.35)] bg-[rgb(var(--warn-rgb)/0.06)] px-4 py-3 text-[13px] leading-6 text-[color:var(--ink-2)]">
         <strong>Read this first.</strong>{' '}
         {models.data && (sigBetter === 0
-          ? <>On the untouched test year, none of the {all.length} models was significantly more accurate than simply predicting “no change”. </>
-          : <>On the untouched test year, only {sigBetter} of {all.length} models were significantly more accurate than predicting “no change”. </>)}
+          ? <>On the held-out test year, none of the {all.length} models was significantly more accurate than simply predicting “no change”. </>
+          : <>On the held-out test year, only {sigBetter} of {all.length} models were significantly more accurate than predicting “no change”. </>)}
         Forecasts are statistical estimates for research and education, not trading advice. <Link href="/risk" className="underline">Risk disclosure</Link>
       </div>
 
@@ -132,7 +132,7 @@ function HorizonEvaluation({ symbol, h }: { symbol: string; h: HorizonPrediction
   );
   return (
     <Panel title={`${h.horizon}-day horizon: out-of-sample evaluation`}
-      sub={<>Validation {fmtDate(h.model?.validation_range[0])} – {fmtDate(h.model?.validation_range[1])} (used to choose the model) · test {fmtDate(h.model?.test_range[0])} – {fmtDate(h.model?.test_range[1])} (never used for any choice). Every prediction below came from a model trained only on earlier data.</>}
+      sub={<>Validation {fmtDate(h.model?.validation_range[0])} – {fmtDate(h.model?.validation_range[1])} (used to choose the model) · test {fmtDate(h.model?.test_range[0])} – {fmtDate(h.model?.test_range[1])} (not used to choose the model). Every prediction below came from a model trained only on earlier data.</>}
       actions={<div className="seg" role="group" aria-label="Period">{(['test', 'validation'] as const).map(s => <button key={s} type="button" aria-pressed={seg === s} onClick={() => setSeg(s)}>{s === 'test' ? 'Test year' : 'Validation'}</button>)}</div>}>
       <div className="grid gap-5">
         <div>

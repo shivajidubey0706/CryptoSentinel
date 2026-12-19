@@ -40,7 +40,7 @@ export function ModelsView() {
               <h2 className="text-[16px] font-semibold">Summary of the latest run ({n} models)</h2>
               <ul className="mt-3 space-y-1.5 text-[14px] leading-6 text-[color:var(--ink-2)]">
                 <li>• The best machine-learning model had lower validation error than “no change” in <strong>{mlBeatsVal} of {n}</strong> cases{bestGain != null && bestGain > 0 ? <>; the largest improvement was {fmtPct(bestGain, 2, false)} lower RMSE</> : null}.</li>
-                <li>• A non-baseline model was selected in {selectedNonBaseline.length} cases; on the untouched test year it beat “no change” in <strong>{testBetter}</strong> of those.</li>
+                <li>• A non-baseline model was selected in {selectedNonBaseline.length} cases; on the held-out test year it beat “no change” in <strong>{testBetter}</strong> of those.</li>
                 <li>• Diebold–Mariano tests on the test year: best ML model significantly <strong>more</strong> accurate than no-change in {sigBetter} case(s), significantly <strong>less</strong> accurate in {sigWorse}.</li>
                 <li>• A direction model beat the historical base rate on validation Brier score in <strong>{clfWins} of {n}</strong> cases; elsewhere the base rate is used for “probability of a rise”.</li>
               </ul>

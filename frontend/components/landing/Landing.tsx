@@ -15,7 +15,7 @@ const FEATURES = [
   { title: 'Verifiable market data', body: 'Daily candles from Binance (Coinbase as fallback), market cap and supply from CoinGecko. Every value carries its source and timestamp; stale data is flagged, never filled in.', href: '/markets' },
   { title: 'Charts and indicators', body: 'Candlesticks with exchange volume and trade counts back to each coin’s listing, moving averages, RSI and MACD on UTC-day closes.', href: '/coins/BTC' },
   { title: 'Risk analytics', body: 'Realised volatility, maximum and current drawdown, historical VaR and CVaR, beta to Bitcoin and historical stress scenarios.', href: '/coins/ETH' },
-  { title: 'Forecasts with a track record', body: '1-day and 7-day return forecasts compared with naive baselines on an untouched test year, with intervals whose coverage is measured.', href: '/predictions' },
+  { title: 'Forecasts with a track record', body: '1-day and 7-day return forecasts compared with naive baselines on a held-out test year, with intervals whose coverage is measured.', href: '/predictions' },
   { title: 'Watchlist and preferences', body: 'A free account keeps your starred coins and settings. Passwords are salted and hashed; sessions are HttpOnly cookies.', href: '/signup' },
   { title: 'Open methodology', body: 'Walk-forward validation, leakage tests, cost-aware backtests and a sentiment research study, all documented.', href: '/help' },
 ];
