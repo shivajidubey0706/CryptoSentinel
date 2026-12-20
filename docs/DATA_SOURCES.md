@@ -39,7 +39,7 @@ These static files feed only the `/research` study. They are real historical dat
 
 ## 4. Ingestion pipeline (`backend/app/services/market_store.py`)
 
-1. **Fetch** with timeouts, bounded retries and back-off (`app/services/http.py`). On request paths the back-off is capped at 2 s, and a failing provider is retried at most every 30 s.
+1. **Fetch** with timeouts, bounded retries and back-off (`app/services/http.py`). On request paths the back-off is capped at 2 s, and a failing provider is retried at most every 30 s. After HTTP 429 from CoinGecko the pause is 5 minutes and doubles up to 30, or as long as `Retry-After` asks.
 2. **Validate**: shape checks; prices must be positive and finite; high ≥ max(open, close, low) and low ≤ min(open, close, high); candle open time must be a UTC midnight. Rejected rows are counted in the job report.
 3. **Normalise** to one record shape and **upsert** keyed on `(symbol, date, provider)`: re-running inserts nothing new (verified: second backfill reported 0 inserted / 0 updated).
 4. **Resume**: each provider restarts from its own last stored day minus a 2-day overlap (to pick up late corrections), or from `BACKFILL_START`. Binance is paginated 1,000 days per call, Coinbase 300.

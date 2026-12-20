@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app.coins import COIN_REGISTRY
@@ -109,10 +109,13 @@ def me(request: Request, response: Response, user: dict | None = Depends(optiona
 
 @router.post("/auth/password-reset/request", status_code=202, dependencies=[Depends(same_site_form)])
 @limiter.limit("5/hour")
-def reset_request(request: Request, body: ResetRequestBody):
-    auth.request_reset(body.email)
-    return {"message": "If an account exists for that address, a reset link has been sent.",
-            "email_delivery_configured": auth.email_configured()}
+def reset_request(request: Request, body: ResetRequestBody, background: BackgroundTasks):
+    # after the answer, so its timing does not reveal whether the account exists
+    background.add_task(auth.request_reset, body.email)
+    ready = auth.email_configured()
+    return {"message": "If an account exists for that address, a reset link will be sent." if ready
+            else "This site cannot send e-mail yet, so no reset link will be sent.",
+            "email_delivery_configured": ready}
 
 
 @router.post("/auth/password-reset/confirm", dependencies=[Depends(same_site_form)])

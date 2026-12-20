@@ -82,9 +82,9 @@ backend (FastAPI, SQLite, pandas, scikit-learn)
   scripts/pipeline.py       CLI for everything
   app/routers/assistant.py  Ask AI: grounding context, validation, streaming
   app/services/assistant.py Ask AI provider client (Anthropic / OpenAI-compatible)
-  tests/                    107 pytest tests
+  tests/                    pytest suite
   scripts/diagnose_providers.py, audit_candles.py, verify_models.py   read-only diagnostics
-docs/                       DATA_SOURCES · ML_METHODOLOGY · API · DEPLOYMENT
+docs/                       see section 7
 ```
 
 Data flow: providers → validation → SQLite (`ohlcv_daily`, `exchange_tickers`, `market_snapshots`) → indicators / features → walk-forward evaluation → versioned model files + `pm_models` → daily inference → `pm_predictions` → realised returns. Pages only read; nothing trains on a request.
@@ -107,19 +107,27 @@ Scheduling options (in-process scheduler, cron, Windows Task Scheduler, GitHub A
 
 ## 5. Configuration
 
-No key is required for the core site. Ask AI needs `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` (+ `AI_MODEL`) in `backend/.env`. All settings are documented in `backend/.env.example` and `frontend/.env.example`. Secrets belong only in `backend/.env` (git-ignored). Before going public set `JOB_TOKEN`, `COOKIE_SECURE=true`, `CORS_ORIGINS`, `PUBLIC_SITE_URL` and `PROXY_SHARED_SECRET`.
+No key is required for the core site. Ask AI needs `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` (+ `AI_MODEL`) in `backend/.env`. What each platform needs is in [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md); every setting is in `backend/.env.example` and `frontend/.env.example`. Secrets belong only in `backend/.env` (git-ignored). Before going public set `JOB_TOKEN`, `COOKIE_SECURE=true`, `CORS_ORIGINS`, `PUBLIC_SITE_URL` and `PROXY_SHARED_SECRET`.
 
 ## 6. Tests
 
 ```bash
 cd backend && python -m pytest -q tests         # PostgreSQL tests need TEST_DATABASE_URL
-cd frontend && npm run typecheck && npm run lint && npm run build
+cd frontend && npm run typecheck && npm run lint && npm test && npm run build
+cd frontend && npm run test:e2e                 # browser journeys; needs a running test site
 ```
+
+See [docs/TESTING.md](docs/TESTING.md).
 
 Backend tests cover provider parsing and validation, idempotent storage, resumable backfill and provider fallback, failing providers (reported, nothing invented), stale-data labelling, indicator causality, feature leakage, target alignment, the walk-forward embargo, selection that ignores the test period, model persistence and inference, honest skipping of short histories, backtest cost accounting, the signal's evidence rule, auth (hashing, cookies, CSRF, lockout, generic errors, reset tokens, account deletion), per-user watchlist isolation, preferences validation, proxy IP handling, job-token protection, scheduler idempotency and leasing, plus the original sentiment-study tests. All provider responses in tests are mocks; the application itself only uses real providers.
 
 ## 7. Documentation
 
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — request flow, accounts and watchlists, Ask AI, browser protection
+- [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md) — variables per platform
+- [docs/DATABASE_MIGRATION.md](docs/DATABASE_MIGRATION.md) — move to PostgreSQL (Neon)
+- [docs/OPERATIONS.md](docs/OPERATIONS.md) — status labels, hosting limits, backup, rollback, known limitations
+- [docs/TESTING.md](docs/TESTING.md) — all test commands and what they cover
 - [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md) — providers, limits, what each number means, ingestion pipeline, coverage
 - [docs/ML_METHODOLOGY.md](docs/ML_METHODOLOGY.md) — target, features, validation design, full results table
 - [docs/API.md](docs/API.md) — endpoints

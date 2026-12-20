@@ -14,7 +14,7 @@ Observed on 19 Dec 2026, read-only:
 | CoinGecko | HTTP 429: no API key on a shared address, so market cap, supply and market-wide volume can be missing |
 | GDELT | HTTP 429 at times; the RSS feeds cover the news |
 
-The branch `release-candidate` contains PostgreSQL storage, the `pm-1.2.0` price models and the new Predictions page. It is **not deployed** until you do the steps below, in this order.
+The branch `release-candidate` contains PostgreSQL storage, the `pm-1.2.0` price models and the new Predictions page. It also contains a back-off for CoinGecko, headlines in Ask AI, a Content Security Policy and browser tests. It is **not deployed** until you do the steps below, in this order.
 
 1. **Neon**: create the project, copy your data and keep a dump ([DATABASE_MIGRATION.md](DATABASE_MIGRATION.md), set-up steps 1–3).
 2. **Render → Environment**: add `DATABASE_URL` (Neon's *pooled* string) and `COINGECKO_API_KEY`. The version that is live now ignores `DATABASE_URL`, so it can be set before the release. Check the other variables in section 3.
@@ -138,7 +138,7 @@ Vercel: import the repository with root directory `frontend`, then set
 | `PROXY_SHARED_SECRET` | Same value as the backend |
 | `NEXT_PUBLIC_SITE_URL` | `https://<your-site>` |
 
-Any Node host: `npm ci && npm run build && npm start` (port 3000). Security headers (HSTS, `X-Frame-Options: DENY`, nosniff, referrer and permissions policies) are set in `next.config.ts`.
+Any Node host: `npm ci && npm run build && npm start` (port 3000). Security headers (Content Security Policy, HSTS, `X-Frame-Options: DENY`, nosniff, referrer and permissions policies) are set in `next.config.ts`.
 
 ## 5. Scheduling
 

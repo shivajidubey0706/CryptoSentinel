@@ -149,11 +149,11 @@ def authenticate(email: str, password: str) -> dict:
     if row["locked_until"] and row["locked_until"] > utc_now():
         raise AuthError("Too many failed attempts. Try again in a few minutes.", 429)
     if not verify_password(password, row["password_hash"]):
-        failed = row["failed_logins"] + 1
-        locked = _iso(_now() + timedelta(minutes=LOCK_MINUTES)) if failed >= MAX_FAILED else None
-        with get_account_conn() as conn:
-            conn.execute("UPDATE users SET failed_logins=?, locked_until=? WHERE id=?",
-                         (0 if locked else failed, locked, row["id"]))
+        with get_account_conn() as conn:  # counted in the database, so parallel guesses cannot share one count
+            failed = conn.execute("UPDATE users SET failed_logins=failed_logins+1 WHERE id=? RETURNING failed_logins", (row["id"],)).fetchone()
+            if failed and failed["failed_logins"] >= MAX_FAILED:
+                conn.execute("UPDATE users SET failed_logins=0, locked_until=? WHERE id=?",
+                             (_iso(_now() + timedelta(minutes=LOCK_MINUTES)), row["id"]))
         raise AuthError("Invalid e-mail or password.", 401)
     with get_account_conn() as conn:
         new_hash = hash_password(password) if needs_rehash(row["password_hash"]) else row["password_hash"]
@@ -278,8 +278,10 @@ def confirm_reset(token: str, new_password: str) -> None:
     if row is None:
         raise AuthError("This reset link is invalid or has expired.", 400)
     validate_password(new_password, row["email"])
+    new_hash = hash_password(new_password)
     with get_account_conn() as conn:
-        conn.execute("UPDATE users SET password_hash=?, failed_logins=0, locked_until=NULL WHERE id=?",
-                     (hash_password(new_password), row["user_id"]))
-        conn.execute("UPDATE password_resets SET used_at=? WHERE token_hash=?", (utc_now(), th))
+        # claimed first: of two requests with the same link only one can continue
+        if conn.execute("UPDATE password_resets SET used_at=? WHERE token_hash=? AND used_at IS NULL", (utc_now(), th)).rowcount != 1:
+            raise AuthError("This reset link is invalid or has expired.", 400)
+        conn.execute("UPDATE users SET password_hash=?, failed_logins=0, locked_until=NULL WHERE id=?", (new_hash, row["user_id"]))
     end_all_sessions(row["user_id"])

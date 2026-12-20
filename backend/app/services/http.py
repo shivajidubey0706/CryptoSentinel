@@ -42,7 +42,12 @@ _host_slots: dict[str, threading.BoundedSemaphore] = {}
 
 
 class ProviderError(RuntimeError):
-    """Raised when an external provider cannot return usable data."""
+    """Raised when an external provider cannot return usable data.
+    `retry_after` is the wait in seconds the provider asked for, if it did."""
+
+    def __init__(self, message: str, retry_after: float | None = None):
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 def client() -> httpx.Client:
@@ -101,10 +106,12 @@ def get(
     retries: int | None = None,
     max_wait: float = 60.0,
     timeout: float | None = None,
+    connect_attempts: int = 1,
 ) -> Any:
     """GET with retries. `max_wait` caps any single back-off sleep; callers on
     a user request path pass a small value so a provider problem never ties
-    up an API worker."""
+    up an API worker. `connect_attempts` repeats only the connection: such a
+    request never reached the provider, so it costs nothing of its limit."""
     key = f"{url}?{sorted((params or {}).items())}|{expect}"
     if ttl:
         with _cache_lock:
@@ -122,13 +129,21 @@ def get(
         final = attempt + 1 == attempts
         try:
             with _slot(host):
-                resp = client().get(url, params=params, headers=merged_headers, **options)
+                for dial in range(1, connect_attempts + 1):
+                    try:
+                        resp = client().get(url, params=params, headers=merged_headers, **options)
+                        break
+                    except (httpx.ConnectTimeout, httpx.ConnectError):
+                        if dial == connect_attempts:
+                            raise
+                        time.sleep(backoff(dial, max_wait))
             if resp.status_code == 429:
-                last_error = ProviderError(f"rate limited by {host} (HTTP 429)")
                 try:
-                    wait = float(resp.headers.get("Retry-After", 2 ** (attempt + 1)))
-                except ValueError:
-                    wait = 2.0 ** (attempt + 1)
+                    asked = float(resp.headers["Retry-After"])
+                except (KeyError, ValueError):
+                    asked = None
+                last_error = ProviderError(f"rate limited by {host} (HTTP 429)", retry_after=asked)
+                wait = asked if asked is not None else 2.0 ** (attempt + 1)
                 if wait > max_wait or final:
                     raise last_error
                 log.warning("429 from %s, waiting %.0fs", host, wait)

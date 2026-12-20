@@ -146,7 +146,7 @@ export type DataStatus = {
   candles: { latest_day: string | null; rows: number; expected_latest_day: string; up_to_date: boolean; coins_behind: string[];
     coverage: { symbol: string; provider: string; first: string; last: string; n: number; fetched_at: string; missing_days: number }[]; missing_days_total: number };
   providers: { provider: string; role: string | null; health: ProviderHealth; reason: string; observed?: 'fetch' | 'probe';
-    last_attempt_at: string | null; last_success_at: string | null; last_error_at: string | null; last_error: string | null; consecutive_failures: number; last_latency_ms: number | null;
+    last_attempt_at: string | null; last_success_at: string | null; last_error_at: string | null; last_error: string | null; consecutive_failures: number; last_latency_ms: number | null; paused_until?: string | null;
     last_probe_at: string | null; last_probe_ok: number | null; last_probe_ms: number | null; last_probe_error: string | null }[];
   jobs: { job: string; latest: { trigger: string; started_at: string; finished_at: string | null; status: string; n_inserted: number; n_updated: number; error: string | null };
     last_success: { finished_at: string; n_inserted: number; n_updated: number } | null; last_failure: { finished_at: string; error: string | null } | null }[];

@@ -60,6 +60,26 @@ class JobRun:
         return False
 
 
+COOLDOWN_BASE = 300     # wait after the first HTTP 429; doubles with each further one
+COOLDOWN_CAP = 1800
+_asked_until: dict[str, float] = {}  # provider → time until which it asked not to be called
+
+
+def cooldown_until(provider: str) -> float:
+    """Unix time before which a provider that answered "too many requests"
+    should be left alone; 0 when it may be called. Asking again at every page
+    view keeps a rate limit active. Based on the stored status, so a restart
+    does not forget it."""
+    with get_conn() as conn:
+        r = conn.execute("SELECT last_error_at, last_error, consecutive_failures AS n FROM provider_status WHERE provider=?", (provider,)).fetchone()
+    if not r or not r["n"] or "HTTP 429" not in (r["last_error"] or ""):
+        return 0.0
+    since = datetime.fromisoformat(r["last_error_at"].replace("Z", "+00:00")).timestamp()
+    wait = min(COOLDOWN_CAP, COOLDOWN_BASE * 2 ** min(r["n"] - 1, 10))
+    until = max(since + wait, min(_asked_until.get(provider, 0.0), since + 24 * 3600))
+    return until if until > time.time() else 0.0
+
+
 @contextmanager
 def provider_call(provider: str) -> Iterator[None]:
     """Times a provider call and records success or failure; re-raises."""
@@ -68,6 +88,8 @@ def provider_call(provider: str) -> Iterator[None]:
     try:
         yield
     except Exception as exc:
+        asked = getattr(exc, "retry_after", None)
+        _asked_until[provider] = time.time() + asked if asked else 0.0
         with get_conn() as conn:
             conn.execute(
                 """INSERT INTO provider_status(provider, last_attempt_at, last_error_at, last_error, consecutive_failures)
@@ -144,7 +166,8 @@ def record_probe(provider: str, ok: bool, latency_ms: int | None, error: str | N
 
 
 ROLES = {"binance": "primary: candles, prices, trade counts", "coinbase": "fallback: candles and prices",
-         "coingecko": "market cap, supply, market-wide volume"}
+         "coingecko": "market cap, supply, market-wide volume",
+         "gdelt": "archive of news headlines; the RSS feeds are the main news source"}
 RECENT_SECONDS = 2 * 3600       # an observation older than this says little about now
 FAILING_AFTER = 3               # consecutive failed fetches → unavailable
 
@@ -191,4 +214,9 @@ def providers() -> list[dict]:
     now = datetime.now(timezone.utc)
     with get_conn() as conn:
         rows = [dict(r) for r in conn.execute("SELECT * FROM provider_status ORDER BY provider").fetchall()]
-    return [r | classify(r, now) | {"role": ROLES.get(r["provider"])} for r in rows]
+    out = []
+    for r in rows:
+        until = cooldown_until(r["provider"]) if r["provider"] == "coingecko" else 0  # the only one callers pause
+        paused = datetime.fromtimestamp(until, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if until else None
+        out.append(r | classify(r, now) | {"role": ROLES.get(r["provider"]), "paused_until": paused})
+    return out

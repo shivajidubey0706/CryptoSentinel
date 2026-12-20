@@ -312,7 +312,8 @@ def ensure_fresh() -> dict:
         _last_attempt["tickers"] = now
         res = refresh_tickers(trigger="api", max_wait=2)
         refreshed["tickers"] = res.get("status") in {"ok", "partial"}
-    if _age_seconds(s) > settings.snapshot_ttl_seconds and now - _last_attempt.get("snapshots", -1e9) > MIN_RETRY_SECONDS:
+    if (_age_seconds(s) > settings.snapshot_ttl_seconds and now - _last_attempt.get("snapshots", -1e9) > MIN_RETRY_SECONDS
+            and not jobs.cooldown_until("coingecko")):
         _last_attempt["snapshots"] = now
         res = refresh_snapshots(trigger="api", max_wait=2)
         refreshed["snapshots"] = res.get("status") == "ok"
@@ -346,6 +347,8 @@ def probe_providers(force: bool = False) -> dict[str, dict]:
         out = {}
         for name, url in PING.items():
             r = seen.get(name, {})
+            if not force and r.get("paused_until"):
+                continue  # a ping counts against the same limit
             last = max(filter(None, [r.get("last_attempt_at"), r.get("last_probe_at")]), default=None)
             if not force and last and _age_seconds(last) < PROBE_INTERVAL:
                 continue

@@ -157,7 +157,11 @@ function AuthPanel({ initialMode, message, welcome, onClose }: { initialMode: Mo
   const errors = validate(mode, form);
   const show = (k: keyof Errors) => (submitted || touched[k] ? errors[k] : undefined);
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm(f => ({ ...f, [k]: e.target.value }));
-  const blur = (k: string) => () => setTouched(t => ({ ...t, [k]: true }));
+  // An error appearing while a button is being pressed would move the button
+  // away from the pointer and the click would be lost, so wait in that case.
+  const blur = (k: keyof typeof form) => (e: React.FocusEvent<HTMLInputElement>) => {
+    if (form[k] && !e.relatedTarget?.closest('a, button')) setTouched(t => ({ ...t, [k]: true }));
+  };
 
   useEffect(() => {
     if (!done) return;

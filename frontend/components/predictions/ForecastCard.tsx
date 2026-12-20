@@ -75,8 +75,10 @@ export function ForecastCard({ h, compact = false }: { h: HorizonPrediction; com
       <StaleForecast h={h} />
       <PredictionRange h={h} />
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[12.5px] leading-5 [&>dd]:text-right [&>dd]:text-[color:var(--ink-2)] [&>dt]:text-[color:var(--ink-3)]">
+        <dt>Data used</dt><dd>completed days to {fmtDate(f.feature_date)}</dd>
         <dt>Reference price</dt><dd><span className="font-mono tnum">{fmtUsd(f.reference_price)}</span> · close of {fmtDate(f.feature_date)}</dd>
         <dt>Forecast for</dt><dd>close of {fmtDate(f.target_date)}, UTC</dd>
+        <dt>Forecast made</dt><dd>{fmtDateTime(f.created_at)}</dd>
         <dt>Model trained</dt><dd>{fmtDateTime(h.model.created_at)}{h.model.trained_through && <> on data to {fmtDate(h.model.trained_through)}</>}</dd>
       </dl>
       <div className="text-[12.5px] text-[color:var(--ink-2)]">

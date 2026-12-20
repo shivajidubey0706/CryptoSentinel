@@ -96,7 +96,7 @@ export function DataStatusView() {
               {s.providers.map(p => (
                 <tr key={p.provider}>
                   <td><div className="font-semibold text-[color:var(--fg)]">{PROVIDER_NAMES[p.provider] ?? p.provider}</div><div className="text-[11px] text-[color:var(--ink-3)]">{p.role}</div></td>
-                  <td className="whitespace-normal"><Tag tone={HEALTH[p.health][1]}>{HEALTH[p.health][0]}</Tag><div className="mt-1 max-w-[220px] text-[11px] text-[color:var(--ink-3)]">{p.reason}</div></td>
+                  <td className="whitespace-normal"><Tag tone={HEALTH[p.health][1]}>{HEALTH[p.health][0]}</Tag><div className="mt-1 max-w-[220px] text-[11px] text-[color:var(--ink-3)]">{p.reason}{p.paused_until && <>. Too many requests: not asked again before {fmtDateTime(p.paused_until)}, and the last stored values stay visible with their age</>}</div></td>
                   <td>{fmtDateTime(p.last_success_at)}{p.last_latency_ms != null && <div className="text-[11px] text-[color:var(--ink-3)]">{p.last_latency_ms} ms</div>}</td>
                   <td className="max-w-[300px] whitespace-normal text-[12px]">{p.last_error_at ? <>{fmtDateTime(p.last_error_at)}<br /><span className="text-[color:var(--down)]">{p.last_error}</span></> : '–'}</td>
                   <td className="text-[12px]">{p.last_probe_at ? <>{fmtDateTime(p.last_probe_at)}<br /><span className={p.last_probe_ok ? 'text-[color:var(--up)]' : 'text-[color:var(--down)]'}>{p.last_probe_ok ? `reachable · ${p.last_probe_ms} ms` : p.last_probe_error}</span></> : '–'}</td>
