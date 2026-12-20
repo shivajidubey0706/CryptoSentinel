@@ -1,0 +1,59 @@
+# Production readiness audit
+
+State on 21 December 2026 of the branch `release-candidate`. **PASS** means it was run and observed. **BLOCKED** means it was not run, with the reason. The live site still runs the older `main` (`0eef745`).
+
+## Summary
+
+| Area | Status | Evidence or reason |
+| --- | --- | --- |
+| Backend tests with PostgreSQL 18 | PASS | 216 passed, 0 skipped |
+| Component tests, types, lint, build | PASS | 12 of 12; clean checkout built |
+| Browser journeys | PASS | 12 of 12 against a local backend with PostgreSQL and real providers |
+| Accounts survive a lost disk | PASS on local PostgreSQL | Server killed, disk erased, restarted: accounts, coins and preferences kept |
+| The same on Neon | BLOCKED | Needs the owner to type the test connection string |
+| The same on Render | BLOCKED | Needs a test service built from this branch |
+| Copy of the data to the production database | PASS | Owner ran the read-only comparison: nothing missing, no permanent value differs |
+| Docker image | BLOCKED | Docker is not installed on the development computer; CI builds and starts the image with 512 MB |
+| CI jobs `e2e` and `docker` | BLOCKED | Run for the first time after a push |
+| Daily refresh of the live site | PASS | Workflow runs on 20 Dec at 05:19, 12:48 and 17:56 UTC succeeded; candles and 36 forecasts current |
+| Accounts on the live site | FAIL until release | The live code does not use PostgreSQL; its database was created again on 20 Dec at 18:26 UTC |
+| Ask AI with a real provider | BLOCKED | No key |
+| Password-reset e-mail | BLOCKED | No SMTP settings; the page says so |
+| Portfolio (holdings, amounts, profit) | NOT IMPLEMENTED | Accounts store a watchlist and preferences |
+| E-mail verification at sign-up | NOT IMPLEMENTED | |
+
+## Forecasts
+
+Test year, selected model "no change" against the best machine-learning model (run `pm-20261219T165526Z-23e3f6`). Lower is better for all errors. MAPE is measured on the price.
+
+| Coin, days | MAE no change / ML | RMSE no change / ML | MAPE no change / ML | Direction hit rate of ML | p |
+| --- | --- | --- | --- | --- | --- |
+| BTC, 1 | 1.67% / 1.68% | 2.54% / 2.55% | 1.69% / 1.69% | 47.1% | 0.26 |
+| BTC, 7 | 4.77% / 4.91% | 6.83% / 6.95% | 4.98% / 5.15% | 42.2% | 0.10 |
+| ETH, 1 | 2.13% / 2.14% | 3.21% / 3.23% | 2.14% / 2.15% | 49.6% | 0.19 |
+| ETH, 7 | 5.86% / 6.11% | 8.35% / 8.57% | 6.11% / 6.41% | 42.2% | 0.05 |
+| XRP, 1 | 2.20% / 2.22% | 3.39% / 3.40% | 2.20% / 2.23% | 44.9% | 0.83 |
+| XRP, 7 | 6.25% / 6.57% | 9.44% / 9.46% | 6.32% / 6.70% | 44.7% | 0.91 |
+
+No model beats "no change" significantly for any of the 36 coin and horizon pairs. The site therefore forecasts 0% and shows an 80% range. More complex models would face the same test and were not added. Method: [ML_METHODOLOGY.md](ML_METHODOLOGY.md).
+
+## Security
+
+| Check | Result |
+| --- | --- |
+| Passwords, sessions, CSRF, separation of users, lockout, rate limits | PASS, tested; see [ARCHITECTURE.md](ARCHITECTURE.md#accounts-and-watchlists) |
+| SQL injection | PASS: values are always parameters; names placed in SQL come from constants in the code |
+| Job endpoints | PASS: refused without the right token, and entirely when no token is configured |
+| Error messages and logs | PASS: no connection string, password, token or server path |
+| Dependencies | PASS: no known vulnerability reported by `npm audit` and `pip-audit` on 20 Dec |
+| Interactive API description (`/docs` on the backend) | Public on purpose; it lists endpoints and grants no access |
+
+## Release order
+
+1. Neon test, then test service on Render ([DEPLOYMENT.md](DEPLOYMENT.md)).
+2. CI green on the branch, then a pull request to `main`.
+3. Dump of the production database ([OPERATIONS.md](OPERATIONS.md#backup)).
+4. Merge and deploy, only with the owner's approval.
+5. Checklist in [DEPLOYMENT.md](DEPLOYMENT.md#7-deployment-checklist). Rollback: [OPERATIONS.md](OPERATIONS.md#rollback).
+
+Do not merge `automated/model-refresh` from before this release: its models use the old selection rules.

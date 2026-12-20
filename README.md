@@ -127,6 +127,7 @@ Backend tests cover provider parsing and validation, idempotent storage, resumab
 - [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md) — variables per platform
 - [docs/DATABASE_MIGRATION.md](docs/DATABASE_MIGRATION.md) — move to PostgreSQL (Neon)
 - [docs/OPERATIONS.md](docs/OPERATIONS.md) — status labels, hosting limits, backup, rollback, known limitations
+- [docs/PRODUCTION_READINESS_AUDIT.md](docs/PRODUCTION_READINESS_AUDIT.md) — what was verified, what is blocked
 - [docs/TESTING.md](docs/TESTING.md) — all test commands and what they cover
 - [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md) — providers, limits, what each number means, ingestion pipeline, coverage
 - [docs/ML_METHODOLOGY.md](docs/ML_METHODOLOGY.md) — target, features, validation design, full results table

@@ -33,7 +33,7 @@ They create and delete accounts, so **never run them against the live site**. On
 | Separation of two users, protected endpoints | `account.spec.ts` |
 | Failing backend, stale data | `market.spec.ts` |
 
-CI runs all of this for every pull request, the journeys against PostgreSQL 18.
+CI runs all of this for every pull request, the journeys against PostgreSQL 18. It also builds the Docker image and starts it with 512 MB of memory, as on Render Free.
 
 ## Read-only checks of stored data
 

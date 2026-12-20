@@ -62,3 +62,18 @@ jobs:
         working-directory: frontend
       - if: failure()
         run: tail -100 api.log web.log
+  # The image Render builds: it must start, load the bundled data and serve all models.
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t api backend
+      - run: |
+          docker run -d --name api --memory 512m -e NEWS_SOURCES=rss -p 8000:8000 api
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8000/api/v1/data-status -o status.json 2>/dev/null \
+              && jq -e '.price_models.status.active == 36 and .price_models.status.artefacts_present == 36' status.json > /dev/null && exit 0
+            sleep 5
+          done
+          echo "::error::The container did not become ready."; docker logs --tail 80 api; exit 1
