@@ -22,6 +22,24 @@ State on 21 December 2026 of the branch `release-candidate`. **PASS** means it w
 | Portfolio (holdings, amounts, profit) | NOT IMPLEMENTED | Accounts store a watchlist and preferences |
 | E-mail verification at sign-up | NOT IMPLEMENTED | |
 
+## Live backend on Render
+
+Settings read by the owner on the dashboard on 21 December 2026 (nothing was changed):
+
+| Setting | Value |
+| --- | --- |
+| Service | CryptoSentinel, `https://cryptosentinel-v8n7.onrender.com` |
+| Repository, branch | `shivajidubey0706/CryptoSentinel`, `main` |
+| Region | Oregon (US West) |
+| Root directory, Dockerfile | `backend/`, so the image is built from `backend/Dockerfile` (the only Dockerfile in the repository, unchanged by this release) |
+| Auto-Deploy | On Commit |
+
+What this means:
+
+- Pushing another branch does not deploy: Render builds only commits on `main`. Earlier pushes of `fix-render-startup`, `research-live-data` and `postgres-database` left the live service on `main`.
+- **Merging into `main` deploys at once.** `DATABASE_URL` is already set on the live service, so the first start of this release connects to the production Neon database. Take the database dump before merging, not after.
+- Render runs in Oregon, the production Neon database in Singapore. Every database round trip crosses the Pacific (typically 150 to 200 ms). It works, but sign-in and saving coins are slower than with both in one region. Measure it on the test service before release; the region of either cannot be changed in place.
+
 ## Forecasts
 
 Test year, selected model "no change" against the best machine-learning model (run `pm-20261219T165526Z-23e3f6`). Lower is better for all errors. MAPE is measured on the price.
@@ -53,7 +71,7 @@ No model beats "no change" significantly for any of the 36 coin and horizon pair
 1. Neon test (done), then test service on Render ([DEPLOYMENT.md](DEPLOYMENT.md)).
 2. CI green on the branch, then a pull request to `main`.
 3. Dump of the production database ([OPERATIONS.md](OPERATIONS.md#backup)).
-4. Merge and deploy, only with the owner's approval.
+4. Merge, only with the owner's approval. With Auto-Deploy on, the merge itself deploys.
 5. Checklist in [DEPLOYMENT.md](DEPLOYMENT.md#7-deployment-checklist). Rollback: [OPERATIONS.md](OPERATIONS.md#rollback).
 
 Do not merge `automated/model-refresh` from before this release: its models use the old selection rules.
