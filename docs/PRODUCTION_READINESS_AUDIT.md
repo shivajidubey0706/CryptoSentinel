@@ -11,10 +11,10 @@ State on 21 December 2026 of the branch `release-candidate`. **PASS** means it w
 | Browser journeys | PASS | 12 of 12 against a local backend with PostgreSQL and real providers |
 | Accounts survive a lost disk | PASS on local PostgreSQL | Server killed, disk erased, restarted: accounts, coins and preferences kept |
 | The same on Neon | PASS | 21 Dec: 28 of 28 checks on the separate project `CryptoSentinel-test` (pooled connection, compute id confirmed by the owner). Schema created by migrations 1 and 2, sign-up, sign-in, sessions, CSRF, separation of users, watchlist, preferences, then server killed, disk erased and restarted: everything kept. Invented `example.com` accounts deleted afterwards. The production project was not touched |
-| The same on Render | BLOCKED | Needs a test service built from this branch |
+| The same on Render | PASS | 21 Dec, test service `cryptosentinel-test` (Oregon, Free, branch `release-candidate`) on the test database: 24 of 24 checks, including a restart with a new local disk. The invented accounts were deleted afterwards |
 | Copy of the data to the production database | PASS | Owner ran the read-only comparison: nothing missing, no permanent value differs |
-| Docker image | BLOCKED | Docker is not installed on the development computer; CI builds and starts the image with 512 MB |
-| CI jobs `e2e` and `docker` | BLOCKED | Run for the first time after a push |
+| The one account that existed before the release | Kept | Copied on 19 Dec with the same password hash; ownership confirmed by its owner on 21 Dec. Kept unchanged; sessions were not copied, so it signs in again after the release. The copy is not run again |
+| CI on GitHub: `backend`, `frontend`, `e2e`, `docker` | PASS | Run 50751036240 on `db158e3`, all four jobs succeeded; the Docker image became ready with 512 MB and 36 active models |
 | Daily refresh of the live site | PASS | Workflow runs on 20 Dec at 05:19, 12:48 and 17:56 UTC succeeded; candles and 36 forecasts current |
 | Accounts on the live site | FAIL until release | The live code does not use PostgreSQL; its database was created again on 20 Dec at 18:26 UTC |
 | Ask AI with a real provider | BLOCKED | No key |
