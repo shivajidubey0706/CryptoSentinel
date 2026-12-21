@@ -10,7 +10,7 @@ State on 21 December 2026 of the branch `release-candidate`. **PASS** means it w
 | Component tests, types, lint, build | PASS | 12 of 12; clean checkout built |
 | Browser journeys | PASS | 12 of 12 against a local backend with PostgreSQL and real providers |
 | Accounts survive a lost disk | PASS on local PostgreSQL | Server killed, disk erased, restarted: accounts, coins and preferences kept |
-| The same on Neon | BLOCKED | Needs the owner to type the test connection string |
+| The same on Neon | PASS | 21 Dec: 28 of 28 checks on the separate project `CryptoSentinel-test` (pooled connection, compute id confirmed by the owner). Schema created by migrations 1 and 2, sign-up, sign-in, sessions, CSRF, separation of users, watchlist, preferences, then server killed, disk erased and restarted: everything kept. Invented `example.com` accounts deleted afterwards. The production project was not touched |
 | The same on Render | BLOCKED | Needs a test service built from this branch |
 | Copy of the data to the production database | PASS | Owner ran the read-only comparison: nothing missing, no permanent value differs |
 | Docker image | BLOCKED | Docker is not installed on the development computer; CI builds and starts the image with 512 MB |
@@ -50,7 +50,7 @@ No model beats "no change" significantly for any of the 36 coin and horizon pair
 
 ## Release order
 
-1. Neon test, then test service on Render ([DEPLOYMENT.md](DEPLOYMENT.md)).
+1. Neon test (done), then test service on Render ([DEPLOYMENT.md](DEPLOYMENT.md)).
 2. CI green on the branch, then a pull request to `main`.
 3. Dump of the production database ([OPERATIONS.md](OPERATIONS.md#backup)).
 4. Merge and deploy, only with the owner's approval.
