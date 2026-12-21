@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { ErrorBox } from '@/components/dashboard/Panel';
 import { StatTilesSkeleton, TableSkeleton } from '@/components/ui';
-import { Change, CoinIcon, FlashValue, FreshnessBadge, PageHeader, StaleNotice, StatTile, WatchStar, useWatchlist } from '@/components/market/bits';
+import { Change, CoinIcon, FlashValue, FreshnessBadge, PageHeader, SnapshotNotice, StaleNotice, StatTile, WatchStar, useWatchlist } from '@/components/market/bits';
 import { useApi } from '@/lib/api';
 import { fmtInt, fmtPct, fmtUsd } from '@/lib/format';
 import type { CoinRow, OverviewResponse } from '@/lib/market';
@@ -27,7 +27,7 @@ export function MarketsView() {
   return (
     <div className="space-y-5">
       <PageHeader kicker="Markets" title="Cryptocurrency market overview"
-        sub="Exchange prices refresh about every minute; market-wide figures (market cap, supply, aggregated volume) every few minutes. Every number shows its source and age." />
+        sub="Exchange prices refresh about every minute; market-wide figures (market cap, supply, aggregated volume) every few minutes while CoinGecko answers. A notice appears when either is out of date." />
       {overview.error && !d ? (
         <ErrorBox error={overview.error} onRetry={() => overview.mutate()} />
       ) : !d ? (
@@ -35,6 +35,7 @@ export function MarketsView() {
       ) : (
         <>
           {d.stale_symbols.length > 0 && <StaleNotice symbols={d.stale_symbols} />}
+          <SnapshotNotice markets={d.coins.map(c => c.market)} />
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <StatTile label="Tracked market cap" value={fmtUsd(d.tracked_market_cap_usd, { compact: true })}
               foot={`${d.tracked_coins} coins tracked here · CoinGecko`} />

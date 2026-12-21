@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '@/components/ui';
 import { fmtDateTime, fmtPct, toneClass } from '@/lib/format';
-import type { Freshness } from '@/lib/market';
+import type { CoinMarket, Freshness } from '@/lib/market';
 import { PROVIDER_NAMES } from '@/lib/market';
 import { useAuthModal } from '@/components/auth/AuthModal';
 import { useSession } from '@/lib/session';
@@ -51,6 +51,22 @@ export function StaleNotice({ symbols, when }: { symbols?: string[]; when?: stri
       <strong className="text-[color:var(--warn)]">Stale data.</strong> The data providers could not be reached just now, so the last stored values are shown
       {when ? <> (last update {fmtDateTime(when)})</> : null}
       {symbols?.length ? <> for {symbols.join(', ')}</> : null}. Nothing is estimated or filled in.
+    </div>
+  );
+}
+
+/** Banner shown when market-wide figures (market cap, supply, aggregated
+ * volume, 7-day change) come from an old CoinGecko snapshot. Exchange prices
+ * have their own age label and StaleNotice. Renders nothing when current. */
+export function SnapshotNotice({ markets }: { markets: (CoinMarket | null | undefined)[] }) {
+  const stale = markets.filter((m): m is CoinMarket => !!m && m.freshness === 'stale');
+  if (!stale.length) return null;
+  const oldest = stale.reduce<string | null>((a, m) => (m.as_of && (!a || m.as_of < a) ? m.as_of : a), null);
+  return (
+    <div role="status" className="rounded-xl border border-[rgb(var(--warn-rgb)/0.4)] bg-[rgb(var(--warn-rgb)/0.07)] px-4 py-2.5 text-[13px] leading-6 text-[color:var(--ink-2)]">
+      <strong className="text-[color:var(--warn)]">Market figures are not current.</strong> Market cap, supply, market-wide volume and 7-day change
+      come from CoinGecko&apos;s last stored snapshot{oldest ? <> of {fmtDateTime(oldest)}</> : null}, because newer data could not be fetched.
+      Exchange prices are not affected and show their own age. Nothing is estimated or filled in.
     </div>
   );
 }
