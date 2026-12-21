@@ -42,7 +42,7 @@ test('account: sign up, watchlist, preferences, sign out, sign in, delete', asyn
   // the old cookie must be useless, not only forgotten by the browser
   await context.addCookies([cookie]);
   expect((await page.request.get(`${API}/me/watchlist`)).status()).toBe(401);
-  await context.clearCookies();
+  await context.clearCookies({ name: 'cs_session' }); // only ours: a Vercel preview's access cookie must stay
 
   await page.goto('/login');
   await page.locator('main input[type=email]').fill(email);
