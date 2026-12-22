@@ -389,6 +389,119 @@ def test_copy_script_is_complete_repeatable_and_respects_existing_accounts(postg
     assert temp_db.read_bytes() == before  # the source is untouched
 
 
+# ── Rows without synced_at (bundle rows and the one-time copy) ─────────────
+
+def _live_site_data():
+    """What the old live site had collected and the copy script took over."""
+    _candle("BTC", day(2), 100.0)
+    _text("Copied headline", day(3), 0.4)
+    _text("Copied old story", day(200), 0.3)  # outside the 45-day window
+    _prediction(day(5), realized=0.02)
+    with get_conn() as conn:
+        conn.execute("INSERT INTO daily_sentiment(symbol,date,engine,n_records,n_news,n_social,sent_mean,computed_at) VALUES ('BTC',?,'vader',3,3,0,0.4,'x')", (day(3),))
+        conn.execute("INSERT INTO job_runs(job,trigger,started_at,status) VALUES ('predict','scheduler',?,'ok')", (day(1) + "T02:00:00Z",))
+        conn.execute("""INSERT INTO market_snapshots(symbol,provider,fetched_at,price_usd) VALUES ('BTC','coingecko',?,100.0)""", (day(1) + "T03:00:00Z",))
+
+
+def _copy_to_postgres(db_path):
+    from scripts import migrate_to_postgres as m
+    assert m.main(["--source", str(db_path), "--apply"]) == 0
+    pg.close()
+
+
+def _counts():
+    return {t: _local(f"SELECT COUNT(*) FROM {t}")[0][0] for t in
+            ("ohlcv_daily", "text_records", "text_assets", "sentiment_scores", "daily_sentiment", "pm_predictions", "job_runs", "market_snapshots")}
+
+
+def test_copied_rows_without_synced_at_return_after_a_restart(postgres, temp_db, tmp_path):
+    _live_site_data()
+    _copy_to_postgres(temp_db)
+    copied = _remote("SELECT COUNT(*) AS n FROM ohlcv_daily WHERE synced_at IS NULL")[0]["n"]
+    assert copied == 1 and _remote("SELECT COUNT(*) AS n FROM text_records WHERE synced_at IS NOT NULL")[0]["n"] == 0
+    _wipe_disk(tmp_path, "after-release")  # new code, empty disk, no bundle
+    _text("Takes the first id here", day(4))  # so local ids differ from PostgreSQL's
+    sync.start()
+    assert _local("SELECT symbol, close FROM ohlcv_daily") == [("BTC", 100.0)]
+    assert _local("""SELECT t.title, a.symbol, s.score FROM text_records t JOIN text_assets a ON a.text_id=t.id
+                     JOIN sentiment_scores s ON s.text_id=t.id WHERE t.title='Copied headline'""") == [("Copied headline", "BTC", 0.4)]
+    assert _local("SELECT COUNT(*) FROM text_records WHERE title='Copied old story'") == [(0,)]  # outside the window, as before
+    assert _local("SELECT realized_return FROM pm_predictions") == [(0.02,)]
+    assert _local("SELECT n_records FROM daily_sentiment") == [(3,)]
+    assert _local("SELECT job FROM job_runs") == [("predict",)] and _local("SELECT price_usd FROM market_snapshots") == [(100.0,)]
+    report = sync.status()["restored"]
+    assert report["not_synced"]["ohlcv_daily"] == 1 and report["not_synced"]["text_records"] == 1
+    assert ("ohlcv_daily", 0) not in _queue()  # restoring is not a change
+    # nothing was written for them in PostgreSQL: no invented time
+    assert _remote("SELECT COUNT(*) AS n FROM ohlcv_daily WHERE synced_at IS NOT NULL")[0]["n"] == 0
+    assert _remote("SELECT COUNT(*) AS n FROM text_records WHERE synced_at IS NOT NULL")[0]["n"] == 0
+
+
+def test_rows_with_and_without_synced_at_both_return_across_restarts(postgres, temp_db, tmp_path):
+    _live_site_data()
+    _copy_to_postgres(temp_db)
+    _wipe_disk(tmp_path, "first")
+    sync.start()
+    _candle("ETH", day(1), 10.0)  # saved by the new code: synced_at set
+    with get_conn() as conn:  # a new score for a copied headline: the row is saved, its headline is not
+        tid = conn.execute("SELECT id FROM text_records WHERE title='Copied headline'").fetchone()["id"]
+        conn.execute("INSERT INTO sentiment_scores(text_id,engine,score,label,scored_at) VALUES (?,'finbert',0.9,'positive','x')", (tid,))
+    assert sync.save()["status"] == "ok"
+    assert _remote("SELECT COUNT(*) AS n FROM ohlcv_daily WHERE synced_at IS NOT NULL")[0]["n"] == 1
+    before = _counts()
+    for name in ("second", "third"):
+        _wipe_disk(tmp_path, name)
+        sync.start()
+        assert _counts() == before, name
+    assert {r for r in _local("SELECT symbol, close FROM ohlcv_daily")} == {("BTC", 100.0), ("ETH", 10.0)}
+    assert set(_local("""SELECT s.engine, s.score FROM sentiment_scores s JOIN text_records t ON t.id=s.text_id
+                         WHERE t.title='Copied headline'""")) == {("vader", 0.4), ("finbert", 0.9)}
+
+
+def test_rows_the_bundle_already_has_are_neither_downloaded_nor_duplicated(postgres, temp_db, tmp_path):
+    _live_site_data()
+    _copy_to_postgres(temp_db)
+    _wipe_disk(tmp_path, "with-bundle")
+    # the bundle has the same rows, one candle in its own version (written before start(), like seed.restore)
+    _candle("BTC", day(2), 101.0)
+    _text("Copied headline", day(3), 0.4)
+    _prediction(day(5), realized=0.02)
+    with get_conn() as conn:
+        conn.execute("INSERT INTO job_runs(job,trigger,started_at,status) VALUES ('predict','scheduler',?,'ok')", (day(1) + "T02:00:00Z",))
+    sync.start()
+    report = sync.status()["restored"]
+    assert "ohlcv_daily" not in report["not_synced"] and "text_records" not in report["not_synced"]
+    assert "pm_predictions" not in report["not_synced"] and "job_runs" not in report["not_synced"]
+    assert _local("SELECT close FROM ohlcv_daily") == [(101.0,)]  # the local version stays, one row only
+    assert _local("SELECT COUNT(*) FROM text_records WHERE title='Copied headline'") == [(1,)]
+    assert _local("SELECT COUNT(*) FROM job_runs") == [(1,)] and _local("SELECT COUNT(*) FROM pm_predictions") == [(1,)]
+    assert _local("SELECT COUNT(*) FROM market_snapshots") == [(1,)] and report["not_synced"]["market_snapshots"] == 1
+    assert _remote("SELECT close FROM ohlcv_daily")[0]["close"] == 100.0  # PostgreSQL unchanged
+
+
+def test_a_failed_restore_writes_nothing_and_is_repeated_before_saving(postgres, temp_db, tmp_path, monkeypatch):
+    _live_site_data()
+    _copy_to_postgres(temp_db)
+    _wipe_disk(tmp_path, "second")
+    real, calls = sync._unsynced_rows, []
+
+    def fails_midway(cur, t, *a):
+        calls.append(t.name)
+        if t.name == "text_records":  # candles were already downloaded by then
+            raise pg.Unavailable("OperationalError")
+        return real(cur, t, *a)
+    monkeypatch.setattr(sync, "_unsynced_rows", fails_midway)
+    monkeypatch.setattr(sync.time, "sleep", lambda s: None)
+    sync.start()
+    assert "ohlcv_daily" in calls and sync.status()["ok"] is False and sync._restored is False
+    assert _counts() == {t: 0 for t in _counts()}  # nothing half-restored
+    monkeypatch.setattr(sync, "_unsynced_rows", real)
+    _candle("ETH", day(1), 10.0)
+    assert sync.save()["status"] == "ok"  # restores first, then saves
+    assert {r[0] for r in _local("SELECT symbol FROM ohlcv_daily")} == {"BTC", "ETH"}
+    assert _local("SELECT COUNT(*) FROM text_records WHERE title='Copied headline'") == [(1,)]
+
+
 def test_unreachable_server_raises_unavailable_without_details(monkeypatch, caplog):
     pytest.importorskip("psycopg")
     patch_settings(monkeypatch, database_url="postgresql://someone:topsecret@127.0.0.1:1/x")

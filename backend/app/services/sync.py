@@ -6,6 +6,13 @@ read SQLite, and this module
 - restores at start-up: after the seed bundle, only rows the bundle lacks;
 - saves after every job: only rows that changed since the last save.
 
+synced_at in PostgreSQL is when this module saved a row after a job. It is
+empty for rows that came from a seed bundle (_queue_bundle) and for rows
+copied by scripts/migrate_to_postgres.py. An empty synced_at therefore does
+not prove that the bundle has the row: at start-up only the keys of such rows
+are downloaded, and the full rows only for keys the local copy lacks. No
+timestamp is ever written for them.
+
 SQLite triggers note each changed row in _sync_queue, so nothing is compared
 or downloaded to find changes. A row leaves the queue only after PostgreSQL
 has committed it; a failed save is repeated.
@@ -54,6 +61,11 @@ class Table:
     restore: str | None = None        # which saved rows a start-up needs; None = the bundle has them
     local_wins: bool = False          # restore only what is missing locally
     save_if: str = "1"                # local rows worth keeping (SQLite, t = local row)
+    window: str | None = None         # the same rows whatever their synced_at; None = restore
+
+    @property
+    def days(self) -> str:
+        return self.window or self.restore
 
 
 CANDLE = ("pair", "quote_currency", "open", "high", "low", "close", "base_volume", "quote_volume", "trade_count", "taker_buy_quote_volume",
@@ -63,7 +75,8 @@ TICKER = ("pair", "quote_currency", "fetched_at", "window_close_at", "last_price
           "base_volume_24h", "quote_volume_24h", "trade_count_24h")
 PROVIDER = ("last_attempt_at", "last_success_at", "last_error_at", "last_error", "consecutive_failures", "last_latency_ms",
             "last_probe_at", "last_probe_ok", "last_probe_ms", "last_probe_error")
-TEXT_WINDOW = '{r}.synced_at IS NOT NULL AND {r}.published_date COLLATE "C" >= %(text)s'
+TEXT_DATES = '{r}.published_date COLLATE "C" >= %(text)s'
+TEXT_WINDOW = "{r}.synced_at IS NOT NULL AND " + TEXT_DATES
 
 # Parents before children.
 TABLES: tuple[Table, ...] = (
@@ -81,9 +94,9 @@ TABLES: tuple[Table, ...] = (
           restore='t.started_at COLLATE "C" >= %(jobs)s', local_wins=True, save_if="t.status <> 'running'"),
     Table("app_state", ("key",), ("value",), restore="t.key = ANY(%(state)s)", local_wins=True,
           save_if=f"t.key IN {STATE_KEYS}"),
-    Table("text_records", ("content_hash",), ("excluded_reason",), restore=TEXT_WINDOW.format(r="t")),
-    Table("text_assets", ("content_hash", "symbol"), restore=TEXT_WINDOW.format(r="r")),
-    Table("sentiment_scores", ("content_hash", "engine"), restore=TEXT_WINDOW.format(r="r")),
+    Table("text_records", ("content_hash",), ("excluded_reason",), restore=TEXT_WINDOW.format(r="t"), window=TEXT_DATES.format(r="t")),
+    Table("text_assets", ("content_hash", "symbol"), restore=TEXT_WINDOW.format(r="r"), window=TEXT_DATES.format(r="r")),
+    Table("sentiment_scores", ("content_hash", "engine"), restore=TEXT_WINDOW.format(r="r"), window=TEXT_DATES.format(r="r")),
     Table("text_coverage", ("date", "source"), ("n_fetched", "collected_at"), restore='t.date COLLATE "C" >= %(history)s'),
     Table("daily_sentiment", ("symbol", "date", "engine"), DAILY, restore='t.date COLLATE "C" >= %(history)s'),
     Table("model_runs", ("run_id",), ("status", "summary_json", "message")),
@@ -298,9 +311,10 @@ def _windows(now: datetime | None = None) -> dict:
 
 
 def restore() -> dict:
-    """Downloads the saved rows the bundle lacks and puts them in the local copy."""
+    """Downloads the saved rows the bundle lacks and puts them in the local copy.
+    Nothing is written locally until every download has worked."""
     global _restored
-    windows, got, size = _windows(), {}, 0
+    windows, got, size, unsynced = _windows(), {}, 0, {}
     with get_conn() as local:
         columns = {t.name: transfer_columns(local, t.name) for t in TABLES}
         assets = [tuple(r) for r in local.execute("SELECT symbol, name, coingecko_id, binance_symbol, active FROM assets")]
@@ -315,7 +329,11 @@ def restore() -> dict:
             join = " JOIN text_records r ON r.id = t.text_id" if child else ""
             cur.execute(f"SELECT {cols} FROM {t.name} t{join} WHERE t.synced_at IS NOT NULL AND ({t.restore})", windows)
             got[t.name] = [tuple(r.values()) for r in cur.fetchall()]
-            size += sum(7 + sum(4 + len(str(v).encode()) for v in r if v is not None) for r in got[t.name])
+            extra, key_bytes = _unsynced_rows(cur, t, cols, join, windows)
+            if extra:
+                got[t.name] += extra
+                unsynced[t.name] = len(extra)
+            size += _size(got[t.name]) + key_bytes
         cur.execute("""INSERT INTO sync_transfer AS s (month, restores, bytes_read) VALUES (%s, 1, %s)
                        ON CONFLICT (month) DO UPDATE SET restores = s.restores + 1, bytes_read = s.bytes_read + excluded.bytes_read
                        RETURNING restores, bytes_read""", (utc_now()[:7], size))
@@ -331,10 +349,45 @@ def restore() -> dict:
     set_state(TEXT_FROM_KEY, windows["text"])
     _restored = True
     _queue_bundle(saved["value"] if saved else None)
-    report = {"rows": {k: len(v) for k, v in got.items() if v}, "bytes": size, "month_restores": month["restores"], "month_bytes": month["bytes_read"]}
+    report = {"rows": {k: len(v) for k, v in got.items() if v}, "not_synced": unsynced, "bytes": size,
+              "month_restores": month["restores"], "month_bytes": month["bytes_read"]}
     set_state("sync_restored", json.dumps({"at": utc_now(), **report}))
     log.info("restored from the permanent database: %s", report)
     return report
+
+
+def _size(rows) -> int:
+    """Roughly what the rows cost to download."""
+    return sum(7 + sum(4 + len(str(v).encode()) for v in r if v is not None) for r in rows)
+
+
+def _unsynced_rows(cur, t: Table, cols: str, join: str, windows: dict) -> tuple[list[tuple], int]:
+    """Rows a start-up needs that the synced_at query above does not return:
+    from a bundle or from the one-time copy (empty synced_at), or, for news
+    links and scores, rows whose headline has none. The bundle has most of
+    them, so only their keys are downloaded; full rows only for keys the local
+    copy lacks. Returns the rows and the bytes the keys cost."""
+    child = t.name in CHILDREN
+    keys = ", ".join("r.content_hash" if k == "content_hash" and child else f"t.{k}" for k in t.key)
+    where = f"({t.days}) AND (t.synced_at IS NOT NULL AND ({t.restore})) IS NOT TRUE"
+    cur.execute(f"SELECT {keys} FROM {t.name} t{join} WHERE {where}", windows)
+    remote = [tuple(r.values()) for r in cur.fetchall()]
+    if not remote:
+        return [], 0
+    with get_conn() as local:
+        have = {tuple(r) for r in local.execute(f"SELECT {keys} FROM {t.name} t{join}")}
+    want = [k for k in remote if k not in have]
+    if not want:
+        return [], _size(remote)
+    tmp = f"_want_{t.name}"
+    cur.execute(f"DROP TABLE IF EXISTS pg_temp.{tmp}")
+    cur.execute(f"CREATE TEMP TABLE {tmp} ON COMMIT DROP AS SELECT {keys} FROM {t.name} t{join} WITH NO DATA")
+    with cur.copy(f"COPY {tmp} ({', '.join(t.key)}) FROM STDIN") as copy:
+        for k in want:
+            copy.write_row(k)
+    match = " AND ".join(f"{'r.content_hash' if k == 'content_hash' and child else 't.' + k} = w.{k}" for k in t.key)  # key columns are NOT NULL
+    cur.execute(f"SELECT {cols} FROM {t.name} t{join} JOIN {tmp} w ON {match} WHERE {where}", windows)
+    return [tuple(r.values()) for r in cur.fetchall()], _size(remote)
 
 
 def _write_local(conn, t: Table, cols: list[str], rows: list[tuple]) -> None:

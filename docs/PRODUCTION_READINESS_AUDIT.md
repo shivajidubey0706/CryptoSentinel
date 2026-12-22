@@ -1,6 +1,6 @@
 # Production readiness audit
 
-State on 21 December 2026 (evening UTC) of the branch `release-candidate`. **PASS** means it was run and observed. **BLOCKED** means it was not run, with the reason. The live site still runs the older `main` (`0eef745`).
+State on 21 December 2026 (evening UTC) of the branch `release-candidate`; the production backup was added on 22 December. **PASS** means it was run and observed. **BLOCKED** means it was not run, with the reason. The live site still runs the older `main` (`0eef745`).
 
 ## Summary
 
@@ -15,6 +15,8 @@ State on 21 December 2026 (evening UTC) of the branch `release-candidate`. **PAS
 | Accounts survive a lost disk | PASS on local PostgreSQL | Server killed, disk erased, restarted: accounts, coins and preferences kept |
 | The same on Neon | PASS | 21 Dec: 28 of 28 checks on the separate project `CryptoSentinel-test` (pooled connection, compute id confirmed by the owner). Schema created by migrations 1 and 2, sign-up, sign-in, sessions, CSRF, separation of users, watchlist, preferences, then server killed, disk erased and restarted: everything kept. Invented `example.com` accounts deleted afterwards. The production project was not touched |
 | The same on Render | PASS | 21 Dec, test service `cryptosentinel-test` (Oregon, Free, branch `release-candidate`) on the test database: 24 of 24 checks, including a restart with a new local disk. The invented accounts were deleted afterwards |
+| Backup of the production database | PASS | 22 Dec 16:17 UTC: dump of `CryptoSentinel-DB` restored into a separate local PostgreSQL 18 and every table compared: 30 of 30 tables, 467,803 rows, no difference. See [Production backup](#production-backup) |
+| Saved data restored after a restart | FIXED, local tests | Review finding on pull request #5: the rows copied to production on 19 Dec have no `synced_at` (202,879 of 203,264), and start-up restored only rows that have one. Start-up now also checks those rows by key and downloads the ones the bundle lacks. On a local copy of the backup: of 2,383 rows inside the start-up windows, 65 were missing after a start before the fix, 3 after it (one headline the bundle holds in another version). See [Production backup](#production-backup) |
 | Copy of the data to the production database | PASS | Owner ran the read-only comparison: nothing missing, no permanent value differs |
 | The one account that existed before the release | Kept | Copied on 19 Dec with the same password hash; ownership confirmed by its owner on 21 Dec. Kept unchanged; sessions were not copied, so it signs in again after the release. The copy is not run again |
 | CI on GitHub: `backend`, `frontend`, `e2e`, `docker` | PASS | Latest run 50840106135 on `51b763c`, all four jobs succeeded; the Docker image becomes ready with 512 MB and 36 active models |
@@ -44,6 +46,36 @@ What this means:
 - Pushing another branch does not deploy: Render builds only commits on `main`. Earlier pushes of `fix-render-startup`, `research-live-data` and `postgres-database` left the live service on `main`.
 - **Merging into `main` deploys at once.** `DATABASE_URL` is already set on the live service, so the first start of this release connects to the production Neon database. Take the database dump before merging, not after.
 - Render runs in Oregon, the production Neon database in Singapore. Every database round trip crosses the Pacific (typically 150 to 200 ms). It works, but sign-in and saving coins are slower than with both in one region. Measure it on the test service before release; the region of either cannot be changed in place.
+
+## Production backup
+
+Taken on 22 December 2026 at 16:17:51 UTC with `pg_dump` 18.4 (custom format), only reading. Production was not changed.
+
+| Check | Result |
+| --- | --- |
+| The live `DATABASE_URL` on Render is `CryptoSentinel-DB` | MATCH (same compute, database and role) |
+| Server | PostgreSQL 18.7 |
+| Dump | 15.5 MB, sha256 `968b15b396630128227fe9050f3ef345b36e3625ebc5547dd461e663e7569fb8` |
+| `pg_restore --list` | 30 tables with data, 30 expected, all in schema `public` |
+| Test restore | Into a throwaway database on a separate local PostgreSQL 18, then deleted: 30 of 30 tables, 467,803 rows, every row count equal to production |
+| Kept | On the owner's computer, folder `CryptoSentinel-backups\20261222-161751Z-production-neon`, with `MANIFEST.txt` (row count of every table). The folder is readable by that Windows user only and is not in Git: it contains e-mail addresses and password hashes |
+
+Until the merge the live site runs code that does not use the database, so this dump stays a complete copy of production until then.
+
+**Restoring outside Neon.** Neon writes a private column option into its dumps (`ALTER TABLE ... ALTER COLUMN ... SET (pg_attver=...)`, 276 times here) that standard PostgreSQL rejects, so a plain `pg_restore` stops at the first table. Restore the schema section as SQL without those lines, then the data and indexes from the dump. They hold no data. A restore into a new Neon project, the rollback in [OPERATIONS.md](OPERATIONS.md#rollback), was not tested.
+
+**Found in the backup.** Of the 203,264 rows in tables with a `synced_at` column, 202,879 have none, because the copy of 19 December left it empty. At start-up the new code restores only rows that have it (`sync.restore`), so a restart would not bring back data from that copy that the seed bundle lacks, inside the windows it restores (candles and headlines of the last 45 days, forecasts and sentiment of the last year). This was counted on the local restore of the dump, not on production. Pull request #5 has the same finding from its automated review (`scripts/migrate_to_postgres.py`).
+
+**Fix.** `sync.restore` still downloads rows that have `synced_at` as before. For the other rows inside the same windows it downloads only their keys, and the full rows for keys the local copy lacks. No `synced_at` is written for them, so no time is invented and production is not changed by it. Two simulated starts on a local copy of the backup with the seed bundle of this branch:
+
+| | Before the fix | After |
+| --- | --- | --- |
+| Production rows inside the start-up windows | 2,383 | 2,383 |
+| Missing locally after a start | 65 (17 job runs, 45 ingestion log entries, 1 headline, 2 of its links) | 3 |
+| Downloaded per start | 0.13 MB | 0.25 MB |
+| Production rows removed by the starts | none | none |
+
+The 3 left are one CoinDesk headline of 19 Dec that the bundle holds in another version (same source and article id, different text): the local version stays, as for every row the local copy already has. Rows outside the windows (older candles, headlines and history) stay in PostgreSQL and are not downloaded at start-up, with or without `synced_at`, as designed.
 
 ## Forecasts
 
@@ -85,10 +117,10 @@ No model beats "no change" significantly for any of the 36 coin and horizon pair
 
 Before merging (nothing here changes production):
 
-- [ ] CI green on the final commit of `release-candidate`
-- [ ] Pull request `release-candidate` into `main` opened and reviewed, not merged
-- [ ] Dump of `CryptoSentinel-DB` taken and checked with `pg_restore --list` ([OPERATIONS.md](OPERATIONS.md#backup)); kept private
-- [ ] Read-only check that the live `DATABASE_URL` is the pooled string of `CryptoSentinel-DB`
+- [ ] CI green on the final commit of `release-candidate` (green on `8cc9f15`; runs again after any new commit)
+- [ ] Pull request `release-candidate` into `main` opened and reviewed, not merged (#5 opened 21 Dec; one review finding open, see above)
+- [x] Dump of `CryptoSentinel-DB` taken and checked with `pg_restore --list` ([OPERATIONS.md](OPERATIONS.md#backup)); kept private. 22 Dec, also restored and compared table by table
+- [ ] Read-only check that the live `DATABASE_URL` is the pooled string of `CryptoSentinel-DB` (22 Dec: same compute, database and role confirmed; "pooled" not yet recorded)
 - [ ] Optional: free CoinGecko Demo key as `COINGECKO_API_KEY` on the live service
 
 Merge (owner's approval; with Auto-Deploy on Commit this deploys Render and Vercel production):
@@ -108,6 +140,7 @@ Rollback: Render *Rollback* to the previous deploy and Vercel *Instant Rollback*
 - **Distance to the database.** Render runs in Oregon, the production database in Singapore; every query crosses the Pacific. Sign-in and saving coins will be slower than on the test service; not measured for production yet.
 - **Free plans.** The backend sleeps when idle; the first visit afterwards waits about a minute and pages show "the server has just started". Two free services share the monthly hours until the test service is removed.
 - **CoinGecko and GDELT** refuse many requests from Render's shared addresses (HTTP 429). Prices, candles and forecasts come from Binance and Coinbase and are unaffected; market cap is shown with its age.
+- **Saved data after a restart.** Fixed on this branch (see [Production backup](#production-backup)); a row the local copy already has in another version keeps the local version.
 - **No e-mail.** Without SMTP, password-reset links cannot be sent; the page says so.
 - **Old automation branch.** `automated/model-refresh` uses the old selection rules and must not be merged; pull request #4 (`postgres-database`) is superseded by this branch.
 
@@ -115,7 +148,7 @@ Rollback: Render *Rollback* to the previous deploy and Vercel *Instant Rollback*
 
 1. Neon test, test service on Render, preview and browser tests (all done).
 2. CI green on the branch (done), then a pull request to `main`.
-3. Dump of the production database ([OPERATIONS.md](OPERATIONS.md#backup)).
+3. Dump of the production database ([OPERATIONS.md](OPERATIONS.md#backup)) (done 22 Dec, verified by a test restore).
 4. Merge, only with the owner's approval. With Auto-Deploy on, the merge itself deploys.
 5. Checklist in [DEPLOYMENT.md](DEPLOYMENT.md#7-deployment-checklist). Rollback: [OPERATIONS.md](OPERATIONS.md#rollback).
 
