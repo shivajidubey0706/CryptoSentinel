@@ -15,8 +15,9 @@ State on 21 December 2026 (evening UTC) of the branch `release-candidate`; the p
 | Accounts survive a lost disk | PASS on local PostgreSQL | Server killed, disk erased, restarted: accounts, coins and preferences kept |
 | The same on Neon | PASS | 21 Dec: 28 of 28 checks on the separate project `CryptoSentinel-test` (pooled connection, compute id confirmed by the owner). Schema created by migrations 1 and 2, sign-up, sign-in, sessions, CSRF, separation of users, watchlist, preferences, then server killed, disk erased and restarted: everything kept. Invented `example.com` accounts deleted afterwards. The production project was not touched |
 | The same on Render | PASS | 21 Dec, test service `cryptosentinel-test` (Oregon, Free, branch `release-candidate`) on the test database: 24 of 24 checks, including a restart with a new local disk. The invented accounts were deleted afterwards |
+| Restart on Render with the fix (`d950810`) | PASS | 22 Dec, same test service and test database: 13 of 13 checks after *Restart service*. See [Restart test on Render](#restart-test-on-render-22-december) |
 | Backup of the production database | PASS | 22 Dec 16:17 UTC: dump of `CryptoSentinel-DB` restored into a separate local PostgreSQL 18 and every table compared: 30 of 30 tables, 467,803 rows, no difference. See [Production backup](#production-backup) |
-| Saved data restored after a restart | FIXED, local tests | Review finding on pull request #5: the rows copied to production on 19 Dec have no `synced_at` (202,879 of 203,264), and start-up restored only rows that have one. Start-up now also checks those rows by key and downloads the ones the bundle lacks. On a local copy of the backup: of 2,383 rows inside the start-up windows, 65 were missing after a start before the fix, 3 after it (one headline the bundle holds in another version). See [Production backup](#production-backup) |
+| Saved data restored after a restart | FIXED, tested locally and on Render | Review finding on pull request #5: the rows copied to production on 19 Dec have no `synced_at` (202,879 of 203,264), and start-up restored only rows that have one. Start-up now also checks those rows by key and downloads the ones the bundle lacks. On a local copy of the backup: of 2,383 rows inside the start-up windows, 65 were missing after a start before the fix, 3 after it (one headline the bundle holds in another version). See [Production backup](#production-backup) |
 | Copy of the data to the production database | PASS | Owner ran the read-only comparison: nothing missing, no permanent value differs |
 | The one account that existed before the release | Kept | Copied on 19 Dec with the same password hash; ownership confirmed by its owner on 21 Dec. Kept unchanged; sessions were not copied, so it signs in again after the release. The copy is not run again |
 | CI on GitHub: `backend`, `frontend`, `e2e`, `docker` | PASS | Latest run 50840106135 on `51b763c`, all four jobs succeeded; the Docker image becomes ready with 512 MB and 36 active models |
@@ -77,6 +78,30 @@ Until the merge the live site runs code that does not use the database, so this 
 
 The 3 left are one CoinDesk headline of 19 Dec that the bundle holds in another version (same source and article id, different text): the local version stays, as for every row the local copy already has. Rows outside the windows (older candles, headlines and history) stay in PostgreSQL and are not downloaded at start-up, with or without `synced_at`, as designed.
 
+## Restart test on Render (22 December)
+
+Test service `cryptosentinel-test` (branch `release-candidate`, deploy `d950810`) on the test database `CryptoSentinel-test`; production was not used. No endpoint shows the commit; the restore report has the `not_synced` field, which only `d950810` writes, and Render showed the deploy.
+
+Before the restart every save had finished (`rows_waiting` 0 after the headline collection ended at 17:45 UTC). One invented account `restart-check-20261222@example.com` was created and ETH added to its watchlist. Then *Restart service* in Render. The service answered 503 ("loading its data") for about 40 seconds, then:
+
+| Check | Before | After | Result |
+| --- | --- | --- | --- |
+| `/health` | 200 | 200, `data_ready` true | PASS |
+| `/api/v1/ready` | database, 36 models | database, 36 models | PASS |
+| New local disk | created 17:38:04 | created 17:53:58 | PASS |
+| Restore from PostgreSQL | 10th this month | 11th, 17:54:28, no error, 0 rows waiting | PASS |
+| Candles | 49,823 | 49,823, current to 21 Dec, no day missing | PASS |
+| Predictions | 218, latest 17:38:55 | 218, latest 17:38:55, 36 current | PASS |
+| Headlines (BTC, ETH, SOL) | 31,336, 21,598, 6,041 | the same | PASS |
+| Sentiment | engine `vader_crypto` | the same; 135 scores and 12 days restored | PASS |
+| Job history | headline collection running | restored with its final status | PASS |
+| Session from before the restart | signed in | still signed in | PASS |
+| New sign-in | 200 | 200 | PASS |
+| Watchlist | ETH | ETH | PASS |
+| Counts against the baseline | | all equal | PASS |
+
+The restore downloaded 0.39 MB, and 9 sentiment scores came back only through the fix (`not_synced`). Afterwards the watchlist entry and the account were deleted; signing in with its password then failed (401), and its sessions, watchlist and preferences go with it (`ON DELETE CASCADE`). The test database has no rows from the one-time copy, so that case rests on the automated tests and the run on the copy of the backup above.
+
 ## Forecasts
 
 Test year, selected model "no change" against the best machine-learning model (run `pm-20261219T165526Z-23e3f6`). Lower is better for all errors. MAPE is measured on the price.
@@ -117,7 +142,7 @@ No model beats "no change" significantly for any of the 36 coin and horizon pair
 
 Before merging (nothing here changes production):
 
-- [ ] CI green on the final commit of `release-candidate` (green on `8cc9f15`; runs again after any new commit)
+- [ ] CI green on the final commit of `release-candidate` (green on `8cc9f15` and on `d950810`; runs again after any new commit)
 - [ ] Pull request `release-candidate` into `main` opened and reviewed, not merged (#5 opened 21 Dec; one review finding open, see above)
 - [x] Dump of `CryptoSentinel-DB` taken and checked with `pg_restore --list` ([OPERATIONS.md](OPERATIONS.md#backup)); kept private. 22 Dec, also restored and compared table by table
 - [ ] Read-only check that the live `DATABASE_URL` is the pooled string of `CryptoSentinel-DB` (22 Dec: same compute, database and role confirmed; "pooled" not yet recorded)
@@ -140,7 +165,7 @@ Rollback: Render *Rollback* to the previous deploy and Vercel *Instant Rollback*
 - **Distance to the database.** Render runs in Oregon, the production database in Singapore; every query crosses the Pacific. Sign-in and saving coins will be slower than on the test service; not measured for production yet.
 - **Free plans.** The backend sleeps when idle; the first visit afterwards waits about a minute and pages show "the server has just started". Two free services share the monthly hours until the test service is removed.
 - **CoinGecko and GDELT** refuse many requests from Render's shared addresses (HTTP 429). Prices, candles and forecasts come from Binance and Coinbase and are unaffected; market cap is shown with its age.
-- **Saved data after a restart.** Fixed on this branch (see [Production backup](#production-backup)); a row the local copy already has in another version keeps the local version.
+- **Saved data after a restart.** Fixed on this branch and tested on Render (see [Production backup](#production-backup) and [Restart test on Render](#restart-test-on-render-22-december)); a row the local copy already has in another version keeps the local version. The extra checks at start-up were not timed against the production database in Singapore.
 - **No e-mail.** Without SMTP, password-reset links cannot be sent; the page says so.
 - **Old automation branch.** `automated/model-refresh` uses the old selection rules and must not be merged; pull request #4 (`postgres-database`) is superseded by this branch.
 
