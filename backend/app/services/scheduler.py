@@ -211,6 +211,7 @@ def catch_up_in_background() -> bool:
 def tick(now: datetime | None = None) -> list[str]:
     """One scheduler pass. Returns the jobs it ran (used by tests)."""
     from app.services import market_store, pipeline
+    from app.services.jobs import cooldown_until
 
     now = now or datetime.now(timezone.utc)
     global _last_news
@@ -223,7 +224,7 @@ def tick(now: datetime | None = None) -> list[str]:
     if market_store._age_seconds(t) >= settings.quote_ttl_seconds:
         market_store.refresh_tickers(trigger="scheduler", max_wait=10)
         ran.append("quotes")
-    if market_store._age_seconds(s) >= settings.snapshot_ttl_seconds:
+    if market_store._age_seconds(s) >= settings.snapshot_ttl_seconds and not cooldown_until("coingecko"):
         market_store.refresh_snapshots(trigger="scheduler", max_wait=10)
         ran.append("snapshots")
     if _due_daily(now):

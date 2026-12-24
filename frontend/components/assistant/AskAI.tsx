@@ -13,7 +13,8 @@ import { BACKEND, useApi } from '@/lib/api';
 import { fmtDateTime } from '@/lib/format';
 
 type Source = { symbol: string; as_of: string | null; freshness: string | null; provider: string | null };
-type Meta = { provider: string; model: string; coins: string[]; sources: Source[] };
+type Headline = { published_at: string; publisher: string | null; headline: string; url: string };
+type Meta = { provider: string; model: string; coins: string[]; sources: Source[]; headlines?: Headline[] };
 type Msg = {
   id: number;
   role: 'user' | 'assistant';
@@ -35,7 +36,7 @@ let nextId = 1;
 function suggestionsFor(path: string | null): string[] {
   const coin = path?.match(/^\/coins\/([A-Za-z0-9]+)/)?.[1]?.toUpperCase();
   if (coin) return [`Why did ${coin} move today?`, `Explain ${coin}'s 7-day forecast and its uncertainty`, `What do RSI and MACD show for ${coin} right now?`];
-  if (path?.startsWith('/predictions')) return ['How should I read these forecasts?', 'Why compare against a no-change baseline?', 'What does P(up) mean?'];
+  if (path?.startsWith('/predictions')) return ['How should I read these forecasts?', 'Why compare against a no-change baseline?', 'What does the 80% range mean?'];
   if (path?.startsWith('/models')) return ['What does RMSE vs no-change mean?', 'What is a Diebold–Mariano test?', 'Why did a baseline win most of the time?'];
   return ['How do I use CryptoSentinel?', 'Why did BTC change today?', 'What is the difference between market cap and volume?', "What does 'Cached' mean next to a price?"];
 }
@@ -270,7 +271,7 @@ export function AskAI() {
             {msgs.length === 0 && (
               <div className="space-y-3">
                 <p className="text-[13.5px] leading-6 text-[color:var(--ink-2)]">
-                  Ask about the site, market metrics, indicators, forecasts or how the models are evaluated. Answers use CryptoSentinel&apos;s stored data
+                  Ask about the site, market metrics, indicators, forecasts, recent headlines or how the models are evaluated. Answers use CryptoSentinel&apos;s stored data
                   for the coins you mention and say when something is missing or stale.
                 </p>
                 <div className="flex flex-wrap gap-2">
@@ -295,6 +296,16 @@ export function AskAI() {
                     {m.error && m.content && <p className="mt-2 text-[12px] text-[color:var(--down)]">{m.error.detail}</p>}
                     {m.stopped && <p className="mt-1 text-[11.5px] text-[color:var(--ink-3)]">Stopped.</p>}
                   </div>
+                )}
+                {m.role === 'assistant' && !m.streaming && !!m.content && !!m.meta?.headlines?.length && (
+                  <details className="mt-1.5 text-[12px] leading-5 text-[color:var(--ink-2)]">
+                    <summary className="cursor-pointer font-semibold">{m.meta.headlines.length} stored headline{m.meta.headlines.length === 1 ? '' : 's'} given to the AI</summary>
+                    <ul className="mt-1 space-y-1">
+                      {m.meta.headlines.filter(h => /^https?:\/\//.test(h.url)).map(h => (
+                        <li key={h.url}><a href={h.url} target="_blank" rel="noopener noreferrer nofollow" className="underline">{h.headline}</a> <span className="text-[color:var(--ink-3)]">({h.publisher}, {fmtDateTime(h.published_at)})</span></li>
+                      ))}
+                    </ul>
+                  </details>
                 )}
                 <div className="ai-meta">
                   {time(m.at)}

@@ -5,7 +5,7 @@ import { pageMetadata } from '@/lib/site';
 
 export const metadata = pageMetadata({
   title: 'Predictions',
-  description: '1-day and 7-day return forecasts with intervals, compared with naive baselines on an untouched test year.',
+  description: '1-day and 7-day return forecasts with intervals, compared with naive baselines on a held-out test year.',
   path: '/predictions',
 });
 

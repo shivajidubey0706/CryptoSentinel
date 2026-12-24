@@ -451,6 +451,22 @@ def get_conn() -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+@contextmanager
+def get_account_conn():
+    """Where users, sessions, watchlists and preferences live: PostgreSQL when
+    DATABASE_URL is set, otherwise the local file. Raises pg.Unavailable
+    rather than falling back, so an account is never created on a disk that
+    the next restart wipes."""
+    from app import pg
+
+    if not pg.enabled():
+        with get_conn() as conn:
+            yield conn
+        return
+    with pg.connection() as conn:
+        yield conn
+
+
 def get_state(key: str, default: str | None = None) -> str | None:
     with get_conn() as conn:
         row = conn.execute("SELECT value FROM app_state WHERE key = ?", (key,)).fetchone()

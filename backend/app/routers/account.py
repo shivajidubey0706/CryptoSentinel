@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app.coins import COIN_REGISTRY
 from app.config import settings
-from app.db import get_conn, utc_now
+from app.db import get_account_conn, utc_now
 from app.deps import csrf_protected, current_user, limiter, optional_user, same_site_form
 from app.services import auth
 
@@ -109,10 +109,13 @@ def me(request: Request, response: Response, user: dict | None = Depends(optiona
 
 @router.post("/auth/password-reset/request", status_code=202, dependencies=[Depends(same_site_form)])
 @limiter.limit("5/hour")
-def reset_request(request: Request, body: ResetRequestBody):
-    auth.request_reset(body.email)
-    return {"message": "If an account exists for that address, a reset link has been sent.",
-            "email_delivery_configured": auth.email_configured()}
+def reset_request(request: Request, body: ResetRequestBody, background: BackgroundTasks):
+    # after the answer, so its timing does not reveal whether the account exists
+    background.add_task(auth.request_reset, body.email)
+    ready = auth.email_configured()
+    return {"message": "If an account exists for that address, a reset link will be sent." if ready
+            else "This site cannot send e-mail yet, so no reset link will be sent.",
+            "email_delivery_configured": ready}
 
 
 @router.post("/auth/password-reset/confirm", dependencies=[Depends(same_site_form)])
@@ -149,7 +152,7 @@ def delete_me(request: Request, response: Response, body: DeleteBody, user: dict
 # ── Watchlist ──────────────────────────────────────────────────────────────
 
 def _watchlist(user_id: int) -> list[dict]:
-    with get_conn() as conn:
+    with get_account_conn() as conn:
         rows = conn.execute("SELECT symbol, added_at FROM watchlist WHERE user_id=? ORDER BY added_at", (user_id,)).fetchall()
     return [dict(r) for r in rows]
 
@@ -165,18 +168,18 @@ def add_watch(request: Request, symbol: str, user: dict = Depends(csrf_protected
     s = symbol.upper().strip()
     if s not in COIN_REGISTRY:
         raise HTTPException(404, f"Unknown coin '{symbol[:20]}'")
-    with get_conn() as conn:
+    with get_account_conn() as conn:
         n = conn.execute("SELECT COUNT(*) AS n FROM watchlist WHERE user_id=?", (user["id"],)).fetchone()["n"]
         if n >= MAX_WATCHLIST:
             raise HTTPException(409, f"A watchlist can hold at most {MAX_WATCHLIST} coins.")
-        conn.execute("INSERT OR IGNORE INTO watchlist(user_id, symbol, added_at) VALUES (?,?,?)", (user["id"], s, utc_now()))
+        conn.execute("INSERT INTO watchlist(user_id, symbol, added_at) VALUES (?,?,?) ON CONFLICT DO NOTHING", (user["id"], s, utc_now()))
     return {"items": _watchlist(user["id"])}
 
 
 @router.delete("/me/watchlist/{symbol}")
 @limiter.limit("60/minute")
 def remove_watch(request: Request, symbol: str, user: dict = Depends(csrf_protected)):
-    with get_conn() as conn:
+    with get_account_conn() as conn:
         conn.execute("DELETE FROM watchlist WHERE user_id=? AND symbol=?", (user["id"], symbol.upper().strip()))
     return {"items": _watchlist(user["id"])}
 
@@ -184,7 +187,7 @@ def remove_watch(request: Request, symbol: str, user: dict = Depends(csrf_protec
 # ── Preferences ────────────────────────────────────────────────────────────
 
 def _prefs(user_id: int) -> dict:
-    with get_conn() as conn:
+    with get_account_conn() as conn:
         row = conn.execute("SELECT prefs_json FROM user_preferences WHERE user_id=?", (user_id,)).fetchone()
     return DEFAULT_PREFS | (json.loads(row["prefs_json"]) if row else {})
 
@@ -205,7 +208,7 @@ def put_prefs(request: Request, body: PrefsBody, user: dict = Depends(csrf_prote
     if "default_horizon" in update and update["default_horizon"] not in settings.pm_horizons:
         raise HTTPException(422, f"default_horizon must be one of {list(settings.pm_horizons)}")
     prefs = _prefs(user["id"]) | update
-    with get_conn() as conn:
+    with get_account_conn() as conn:
         conn.execute("""INSERT INTO user_preferences(user_id, prefs_json, updated_at) VALUES (?,?,?)
                         ON CONFLICT(user_id) DO UPDATE SET prefs_json=excluded.prefs_json, updated_at=excluded.updated_at""",
                      (user["id"], json.dumps(prefs), utc_now()))

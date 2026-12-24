@@ -317,3 +317,12 @@ def test_committed_bundle_is_intact_and_loadable(tmp_path, monkeypatch, temp_db)
         for h in (1, 7):
             rec = pm.predict(symbol, h, store=False)
             assert rec and np.isfinite(rec["predicted_return"]) and rec["reference_price"] > 0
+
+
+def test_bundle_was_trained_with_the_current_rules():
+    """A bundle made by older code would silently bring back its old selection rules."""
+    import json
+
+    from app.services import price_models, seed
+
+    assert json.loads((seed.SEED_DIR / "manifest.json").read_text())["model_code_version"] == price_models.CODE_VERSION

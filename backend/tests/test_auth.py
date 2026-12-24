@@ -10,8 +10,11 @@ H = {"X-Requested-With": "CryptoSentinel"}
 PW = "correct horse battery"
 
 
-@pytest.fixture()
-def client(temp_db, monkeypatch, no_rate_limit):
+@pytest.fixture(params=["sqlite", "postgres"])
+def client(request, temp_db, monkeypatch, no_rate_limit):
+    """Every account test runs on both databases."""
+    if request.param == "postgres":
+        request.getfixturevalue("postgres")
     patch_settings(monkeypatch, scrypt_n=2**12)  # fast hashing in tests only
     import main
 
@@ -156,3 +159,32 @@ def test_job_endpoints_require_token_when_configured(client, monkeypatch):
     assert client.post("/api/v1/jobs/market-refresh").status_code == 401
     assert client.post("/api/v1/jobs/train-price-models", headers={"X-Job-Token": "bad"}).status_code == 403
     assert client.post("/api/v1/jobs/train").status_code == 401   # research job uses the same token
+
+
+def test_parallel_wrong_passwords_are_all_counted(client):
+    """Two requests that read the account at the same moment must not share one count."""
+    from app.db import get_account_conn
+    from app.services import auth
+
+    register(client)
+    real = auth.verify_password
+
+    def slow_check(password, stored):  # another wrong guess is counted while this one is being checked
+        with get_account_conn() as conn:
+            conn.execute("UPDATE users SET failed_logins=failed_logins+1")
+        return real(password, stored)
+
+    auth.verify_password = slow_check
+    try:
+        for _ in range(3):
+            with pytest.raises(auth.AuthError):
+                auth.authenticate("alice@example.com", "wrong password!")
+    finally:
+        auth.verify_password = real
+    with pytest.raises(auth.AuthError, match="Too many"):
+        auth.authenticate("alice@example.com", PW)
+
+
+def test_reset_request_never_claims_an_email_was_sent_without_smtp(client):
+    r = client.post("/api/v1/auth/password-reset/request", json={"email": "ghost@example.com"}, headers=H).json()
+    assert r["email_delivery_configured"] is False and "cannot send" in r["message"]

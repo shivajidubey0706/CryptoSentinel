@@ -96,7 +96,7 @@ export function DataStatusView() {
               {s.providers.map(p => (
                 <tr key={p.provider}>
                   <td><div className="font-semibold text-[color:var(--fg)]">{PROVIDER_NAMES[p.provider] ?? p.provider}</div><div className="text-[11px] text-[color:var(--ink-3)]">{p.role}</div></td>
-                  <td className="whitespace-normal"><Tag tone={HEALTH[p.health][1]}>{HEALTH[p.health][0]}</Tag><div className="mt-1 max-w-[220px] text-[11px] text-[color:var(--ink-3)]">{p.reason}</div></td>
+                  <td className="whitespace-normal"><Tag tone={HEALTH[p.health][1]}>{HEALTH[p.health][0]}</Tag><div className="mt-1 max-w-[220px] text-[11px] text-[color:var(--ink-3)]">{p.reason}{p.paused_until && <>. Too many requests: not asked again before {fmtDateTime(p.paused_until)}, and the last stored values stay visible with their age</>}</div></td>
                   <td>{fmtDateTime(p.last_success_at)}{p.last_latency_ms != null && <div className="text-[11px] text-[color:var(--ink-3)]">{p.last_latency_ms} ms</div>}</td>
                   <td className="max-w-[300px] whitespace-normal text-[12px]">{p.last_error_at ? <>{fmtDateTime(p.last_error_at)}<br /><span className="text-[color:var(--down)]">{p.last_error}</span></> : '–'}</td>
                   <td className="text-[12px]">{p.last_probe_at ? <>{fmtDateTime(p.last_probe_at)}<br /><span className={p.last_probe_ok ? 'text-[color:var(--up)]' : 'text-[color:var(--down)]'}>{p.last_probe_ok ? `reachable · ${p.last_probe_ms} ms` : p.last_probe_error}</span></> : '–'}</td>
@@ -118,7 +118,10 @@ export function DataStatusView() {
         <p className="mb-2 text-[12.5px] leading-5 text-[color:var(--ink-2)]">
           Storage: this server&apos;s database was created {fmtDateTime(s.storage.database_created_at)}.
           {s.storage.seed && <> It was filled from the bundle saved {fmtDateTime(s.storage.seed.bundle_created_at)} (candles to {fmtDate(s.storage.seed.candles_through)}).</>}
-          {' '}If that date keeps moving, the host does not keep its disk, and accounts and watchlists are lost at each restart.
+          {s.storage.permanent?.configured && (s.storage.permanent.ok
+            ? <> Accounts and new data are kept in a permanent database, last saved {fmtDateTime(s.storage.permanent.last_success_at)}.</>
+            : <> <strong>The permanent database is not reachable right now.</strong> Sign-in may fail; new data is saved as soon as it answers.</>)}
+          {!s.storage.permanent?.configured && <> If that date keeps moving, the host does not keep its disk, and accounts and watchlists are lost at each restart.</>}
         </p>
         <p className="mb-3 text-[12px] leading-5 text-[color:var(--ink-3)]">
           Jobs are started by the scheduler, by <code className="font-mono">python scripts/pipeline.py daily-refresh</code> on the server, or by an operator calling the job endpoints with the

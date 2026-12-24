@@ -109,12 +109,12 @@ def ai_config() -> AIConfig:
 
 def provider_config(cfg: AIConfig | None = None) -> ProviderConfig:
     cfg = cfg or ai_config()
-    where = str(settings.ai_env_file) if settings.ai_env_file else "backend/.env"
+    where = "the backend's environment"  # shown to visitors: never a path on the server
     provider = cfg.provider or ("anthropic" if cfg.anthropic_api_key else "openai" if cfg.openai_api_key else "")
     if not provider:
         return ProviderConfig(None, None, False,
-                              f"No AI provider key is set on the server. Add ANTHROPIC_API_KEY=… (or OPENAI_API_KEY=… plus AI_MODEL=…) "
-                              f"to {where}; it is picked up within a few seconds, no restart needed.")
+                              f"No AI provider key is set on the server. The site owner can set ANTHROPIC_API_KEY "
+                              f"(or OPENAI_API_KEY and AI_MODEL) in {where}.")
     if provider not in {"anthropic", "openai"}:
         return ProviderConfig(provider, None, False, f"AI_PROVIDER must be 'anthropic' or 'openai', not '{provider[:20]}'.")
     key = cfg.anthropic_api_key if provider == "anthropic" else cfg.openai_api_key

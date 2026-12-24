@@ -272,7 +272,7 @@ def fetch_gdelt(start: datetime, end: datetime) -> list[dict]:
                 params={"query": f"({names}) sourcelang:english ({sites})", "mode": "artlist", "format": "json",
                         "maxrecords": str(GDELT_MAX), "sort": "dateasc",
                         "startdatetime": start.strftime("%Y%m%d%H%M%S"), "enddatetime": end.strftime("%Y%m%d%H%M%S")},
-                retries=0, timeout=60,
+                retries=0, timeout=60, connect_attempts=3,  # its servers often miss a first connection
             )
     finally:
         _gdelt_last = time.monotonic()

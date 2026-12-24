@@ -6,7 +6,7 @@ import { CandleChart, RANGES, type RangeId } from '@/components/charts/CandleCha
 import { TimeSeriesChart, type SeriesSpec } from '@/components/charts/TimeSeriesChart';
 import { Empty, ErrorBox, Loading, Panel, Tag } from '@/components/dashboard/Panel';
 import { ChartSkeleton, StatTilesSkeleton } from '@/components/ui';
-import { Change, CoinIcon, FlashValue, FreshnessBadge, StaleNotice, StatTile, WatchStar, useWatchlist } from '@/components/market/bits';
+import { Change, CoinIcon, FlashValue, FreshnessBadge, SnapshotNotice, StaleNotice, StatTile, WatchStar, useWatchlist } from '@/components/market/bits';
 import { ForecastCard } from '@/components/predictions/ForecastCard';
 import { useApi } from '@/lib/api';
 import { fmtDate, fmtDateTime, fmtInt, fmtNum, fmtPct, fmtUsd } from '@/lib/format';
@@ -59,6 +59,7 @@ export function CoinDetailView({ symbol }: { symbol: string }) {
         <Link href="/markets" className="hover:text-[color:var(--fg)]">Markets</Link> <span aria-hidden>/</span> {d.name}
       </nav>
       {p?.freshness === 'stale' && <StaleNotice when={p.as_of} />}
+      <SnapshotNotice markets={[m]} />
 
       <header className="panel flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
         <div className="flex min-w-0 items-center gap-3">

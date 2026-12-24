@@ -1,5 +1,4 @@
 # CryptoSentinel
-<<<<<<< HEAD
 
 **Cryptocurrency market data you can verify, and forecasts that show their track record.**
 
@@ -7,7 +6,7 @@ CryptoSentinel is a full-stack crypto analytics platform:
 
 - **Real market data** for 18 coins: completed daily candles from Binance back to each pair's listing (Coinbase as fallback), live 24 h exchange tickers with trade counts, and CoinGecko market cap, supply and market-wide volume. Every value carries its provider, timestamp and a live / cached / stale label. Nothing is synthesised.
 - **Charts, indicators and risk**: candlesticks with exchange volume, SMA/EMA, RSI, MACD, realised volatility, drawdowns, historical VaR/CVaR, beta to BTC and stress scenarios.
-- **Price models** for 1-day and 7-day returns, evaluated by walk-forward validation against naive baselines on an untouched test year, with versioned artefacts, stored predictions and their realised outcomes.
+- **Price models** for 1-day and 7-day returns, evaluated by walk-forward validation against naive baselines on a held-out test year, with versioned artefacts, stored predictions and their realised outcomes.
 - **Accounts**: sign-up / sign-in with scrypt-hashed passwords, server-side sessions, CSRF protection, a saved watchlist and preferences.
 - **Ask AI**: a chat assistant (Anthropic, default `claude-opus-5-5`, or any OpenAI-compatible API; key kept on the server) that answers from this site's verified data and says when data is missing. Optional: paste a key into `backend/.env` (picked up without a restart); without one the panel says it is not configured.
 - **A sentiment research study** (the project's original question): does aggregated daily news sentiment help predict 1–3 day BTC, ETH and SOL returns? It uses current exchange candles and real headlines, each shown with its publisher, time and link.
@@ -83,9 +82,9 @@ backend (FastAPI, SQLite, pandas, scikit-learn)
   scripts/pipeline.py       CLI for everything
   app/routers/assistant.py  Ask AI: grounding context, validation, streaming
   app/services/assistant.py Ask AI provider client (Anthropic / OpenAI-compatible)
-  tests/                    107 pytest tests
+  tests/                    pytest suite
   scripts/diagnose_providers.py, audit_candles.py, verify_models.py   read-only diagnostics
-docs/                       DATA_SOURCES · ML_METHODOLOGY · API · DEPLOYMENT
+docs/                       see section 7
 ```
 
 Data flow: providers → validation → SQLite (`ohlcv_daily`, `exchange_tickers`, `market_snapshots`) → indicators / features → walk-forward evaluation → versioned model files + `pm_models` → daily inference → `pm_predictions` → realised returns. Pages only read; nothing trains on a request.
@@ -108,19 +107,28 @@ Scheduling options (in-process scheduler, cron, Windows Task Scheduler, GitHub A
 
 ## 5. Configuration
 
-No key is required for the core site. Ask AI needs `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` (+ `AI_MODEL`) in `backend/.env`. All settings are documented in `backend/.env.example` and `frontend/.env.example`. Secrets belong only in `backend/.env` (git-ignored). Before going public set `JOB_TOKEN`, `COOKIE_SECURE=true`, `CORS_ORIGINS`, `PUBLIC_SITE_URL` and `PROXY_SHARED_SECRET`.
+No key is required for the core site. Ask AI needs `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` (+ `AI_MODEL`) in `backend/.env`. What each platform needs is in [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md); every setting is in `backend/.env.example` and `frontend/.env.example`. Secrets belong only in `backend/.env` (git-ignored). Before going public set `JOB_TOKEN`, `COOKIE_SECURE=true`, `CORS_ORIGINS`, `PUBLIC_SITE_URL` and `PROXY_SHARED_SECRET`.
 
 ## 6. Tests
 
 ```bash
-cd backend && python -m pytest -q tests         # 107 tests
-cd frontend && npm run typecheck && npm run lint && npm run build
+cd backend && python -m pytest -q tests         # PostgreSQL tests need TEST_DATABASE_URL
+cd frontend && npm run typecheck && npm run lint && npm test && npm run build
+cd frontend && npm run test:e2e                 # browser journeys; needs a running test site
 ```
+
+See [docs/TESTING.md](docs/TESTING.md).
 
 Backend tests cover provider parsing and validation, idempotent storage, resumable backfill and provider fallback, failing providers (reported, nothing invented), stale-data labelling, indicator causality, feature leakage, target alignment, the walk-forward embargo, selection that ignores the test period, model persistence and inference, honest skipping of short histories, backtest cost accounting, the signal's evidence rule, auth (hashing, cookies, CSRF, lockout, generic errors, reset tokens, account deletion), per-user watchlist isolation, preferences validation, proxy IP handling, job-token protection, scheduler idempotency and leasing, plus the original sentiment-study tests. All provider responses in tests are mocks; the application itself only uses real providers.
 
 ## 7. Documentation
 
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — request flow, accounts and watchlists, Ask AI, browser protection
+- [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md) — variables per platform
+- [docs/DATABASE_MIGRATION.md](docs/DATABASE_MIGRATION.md) — move to PostgreSQL (Neon)
+- [docs/OPERATIONS.md](docs/OPERATIONS.md) — status labels, hosting limits, backup, rollback, known limitations
+- [docs/PRODUCTION_READINESS_AUDIT.md](docs/PRODUCTION_READINESS_AUDIT.md) — what was verified, what is blocked
+- [docs/TESTING.md](docs/TESTING.md) — all test commands and what they cover
 - [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md) — providers, limits, what each number means, ingestion pipeline, coverage
 - [docs/ML_METHODOLOGY.md](docs/ML_METHODOLOGY.md) — target, features, validation design, full results table
 - [docs/API.md](docs/API.md) — endpoints
@@ -244,6 +252,3 @@ Every forecast row stores asset, creation time, horizon, model, run id (the mode
 - The engine gives a score from −1 to +1, not a probability, so no confidence is shown.
 - FinBERT support is implemented but optional, and wasn't run in the reference environment.
 - The CryptoPanic and Reddit adapters have never been run against the real services (no keys). Binance, CoinGecko, RSS and GDELT have.
-=======
-CryptoSentinel – An AI-powered cryptocurrency sentiment analysis platform that analyzes Bitcoin (BTC) and Ethereum (ETH) market sentiment using NLP and historical data visualization to uncover market trends and insights.
->>>>>>> fc1e5da86601f5b69081095452fcfc6afb277fc9

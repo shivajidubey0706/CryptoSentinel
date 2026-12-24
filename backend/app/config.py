@@ -50,6 +50,7 @@ ASSET_REGISTRY: dict[str, Asset] = {
 @dataclass(frozen=True)
 class Settings:
     database_path: Path
+    database_url: str = field(repr=False)  # PostgreSQL (Neon), the permanent store; "" = everything in database_path. Secret
     data_mode: str  # "live" (default: keep the study current) or "sample" (offline: stored data only)
     assets: tuple[str, ...]
     market_providers: tuple[str, ...]
@@ -129,6 +130,7 @@ def load_settings() -> Settings:
     default_db = BACKEND_DIR / "data" / "cryptosentinel.db"
     return Settings(
         database_path=_resolve(_env("DATABASE_PATH", str(default_db))),
+        database_url=_env("DATABASE_URL", ""),
         data_mode=_env("DATA_MODE", "live").lower(),
         assets=tuple(s.upper() for s in _env_list("ASSETS", "BTC,ETH,SOL") if s.upper() in ASSET_REGISTRY),
         market_providers=tuple(_env_list("MARKET_PROVIDERS", "coingecko,binance")),

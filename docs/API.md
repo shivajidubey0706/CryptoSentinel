@@ -47,7 +47,9 @@ A coin row has separate blocks so different measures are never mixed up:
 | `GET /api/v1/predictions/{symbol}` | – | Per horizon: model version and ranges, forecast (return, implied price, 80% range, P(up)), evaluation vs baselines, research signal with its checks, recent stored predictions with realised outcomes, live track record |
 | `GET /api/v1/price-models` | – | Summary metrics of every active model |
 | `GET /api/v1/price-models/performance` | `symbol`, `horizon` | Full stored metrics and metadata for one model |
-| `GET /api/v1/price-models/{symbol}/oos` | `horizon`, `segment` = validation·test | Walk-forward out-of-sample predictions behind the metrics |
+| `GET /api/v1/price-models/{symbol}/oos` | `horizon`, `segment` = validation·test | Walk-forward out-of-sample predictions behind the metrics. `date` = last day used, `target_date` = day forecast |
+
+`status: "current"` means the newest completed candle was available. `constant_forecast: true` means a baseline is selected, so the predicted return changes only when models are retrained. `history` lists each day once; forecasts stored after their target day closed have `made_before_outcome: false` and do not count in the live track record.
 
 Inference runs only when a newer candle exists than the last stored prediction; nothing is retrained on a request.
 
@@ -61,7 +63,7 @@ State-changing calls need either the app header (no session yet) or the session'
 | `POST /api/v1/auth/login` | app header | `{email, password}`. 10/min and 60/hour per IP; account locks for 15 min after 5 failures. Unknown e-mail and wrong password give the same response |
 | `POST /api/v1/auth/logout` | session + `X-CSRF-Token` | Deletes the server-side session |
 | `GET /api/v1/auth/me` | optional session | `{user: null}` or `{user, csrf_token}` |
-| `POST /api/v1/auth/password-reset/request` | app header | `{email}` → always 202 with the same message; sends an e-mail only if SMTP is configured. 5/hour |
+| `POST /api/v1/auth/password-reset/request` | app header | `{email}` → always 202, whether the account exists or not; processed after the response. Without SMTP the message says that no e-mail can be sent. 5/hour |
 | `POST /api/v1/auth/password-reset/confirm` | app header | `{token, password}`; single-use 30-minute token; ends all sessions |
 | `POST /api/v1/me/password` | session + CSRF | `{current_password, new_password}`; ends other sessions |
 | `POST /api/v1/me/delete` | session + CSRF | `{password}`; deletes account, sessions, watchlist, preferences |
@@ -73,8 +75,8 @@ State-changing calls need either the app header (no session yet) or the session'
 
 | Method & path | Auth | Notes |
 | --- | --- | --- |
-| `GET /api/v1/data-status` | public | Ticker/snapshot freshness, candle coverage per coin, provider health, last success/failure per job, recent runs, scheduler state, active model versions, `jobs_protected` |
-| `POST /api/v1/jobs/market-refresh` | `X-Job-Token` if `JOB_TOKEN` is set | Background: new candles → snapshot → predictions. 6/hour |
+| `GET /api/v1/data-status` | public | Ticker/snapshot freshness, candle coverage per coin, provider health (`paused_until`: no calls before that time after HTTP 429), last success/failure per job, recent runs, scheduler state, active model versions, `jobs_protected` |
+| `POST /api/v1/jobs/market-refresh` | `X-Job-Token`; refused with 503 when the server has no `JOB_TOKEN` | Background: new candles → snapshot → predictions. 6/hour |
 | `POST /api/v1/jobs/train-price-models` | same | Background retrain + re-evaluate. 2/hour |
 
 ## Ask AI assistant
@@ -82,9 +84,9 @@ State-changing calls need either the app header (no session yet) or the session'
 | Method & path | Auth | Notes |
 | --- | --- | --- |
 | `GET /api/v1/assistant/status` | public | `{configured, provider, model, message, limits}`. Never returns keys. |
-| `POST /api/v1/assistant/chat` | `X-Requested-With: CryptoSentinel` | Body `{messages: [{role: "user"|"assistant", content}], page?}`. The last message must be the user's, at most 2,000 characters; at most 40 messages, of which the last 12 turns / 12,000 characters are sent. 6/min, 40/h, 150/day per IP. Responds with `text/event-stream`: `meta` (`provider`, `model`, `coins`, `sources` with `as_of`/`freshness`), then `delta` `{text}` events, then `done` or `error` `{detail, code}`. Errors before streaming are JSON `{detail, code}`: 503 `ai_not_configured` / `ai_auth` / `ai_model`, 429 `ai_quota` / `ai_rate_limited`, 502 `ai_unavailable` / `ai_bad_request`, 504 `ai_timeout`, 422 validation. Inside a stream, a final `error` event with `ai_refused` (the provider declined) or `ai_truncated` (`AI_MAX_TOKENS` reached) can follow partial text. |
+| `POST /api/v1/assistant/chat` | `X-Requested-With: CryptoSentinel` | Body `{messages: [{role: "user"|"assistant", content}], page?}`. The last message must be the user's, at most 2,000 characters; at most 40 messages, of which the last 12 turns / 12,000 characters are sent. 6/min, 40/h, 150/day per IP. Responds with `text/event-stream`: `meta` (`provider`, `model`, `coins`, `sources` with `as_of`/`freshness`, `headlines` with `publisher`/`published_at`/`url`), then `delta` `{text}` events, then `done` or `error` `{detail, code}`. Errors before streaming are JSON `{detail, code}`: 503 `ai_not_configured` / `ai_auth` / `ai_model`, 429 `ai_quota` / `ai_rate_limited`, 502 `ai_unavailable` / `ai_bad_request`, 504 `ai_timeout`, 422 validation. Inside a stream, a final `error` event with `ai_refused` (the provider declined) or `ai_truncated` (`AI_MAX_TOKENS` reached) can follow partial text. |
 
-The server adds verified data for the coins named in the question (or the coin page given in `page`): price with timestamp and freshness, market data, the last 8 daily candles, indicators, risk measures, and stored forecasts with model version and test errors. No user data is sent to the provider.
+The server adds verified data for the coins named in the question (or the coin page given in `page`): price with timestamp and freshness, market data, the last 8 daily candles, indicators, risk measures, stored forecasts with model version and test errors, and headlines of the last 7 days (BTC, ETH, SOL). No user data is sent to the provider.
 
 ## Sentiment research study (unchanged)
 

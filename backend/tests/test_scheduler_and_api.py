@@ -78,7 +78,8 @@ def test_predictions_before_and_after_training(api):
     r = api.get("/api/v1/predictions/ETH").json()["horizons"]["1"]
     assert r["available"] and r["forecast"]["feature_date"] == market_store.candles("ETH").index.max().strftime("%Y-%m-%d")
     assert r["signal"]["status"] in {"no_supported_signal", "research_signal"} and set(r["signal"]["checks"]) == {
-        "beats_no_change_on_validation", "significant_on_test", "backtest_beats_buy_and_hold_on_test"}
+        "beats_no_change_on_validation", "significant_on_test", "backtest_beats_buy_and_hold_on_test",
+        "backtest_beats_cash_on_test"}
     # repeated requests do not create duplicate predictions
     api.get("/api/v1/predictions/ETH")
     assert len([h for h in api.get("/api/v1/predictions/ETH").json()["horizons"]["1"]["history"]]) == 1
@@ -92,7 +93,7 @@ def test_signal_requires_all_evidence():
     from app.routers.predictions import signal
     weak = {"beats_zero_on_validation": True, "dm_best_ml_vs_zero_test": {"p_value": 0.4, "stat": -0.5}, "backtest": None}
     assert signal(weak, 0.01)["status"] == "no_supported_signal"
-    strong = {"beats_zero_on_validation": True, "dm_best_ml_vs_zero_test": {"p_value": 0.01, "stat": -2.5},
+    strong = {"dm_best_ml_vs_zero_validation": {"p_value": 0.01, "stat": -2.5}, "dm_best_ml_vs_zero_test": {"p_value": 0.01, "stat": -2.5},
               "backtest": {"test": {"strategy": {"sharpe": 1.2, "total_return": 0.3}, "buy_and_hold": {"sharpe": 0.5, "total_return": 0.1}}}}
     s = signal(strong, 0.01)
     assert s["status"] == "research_signal" and s["stance"] == "model_favours_holding"

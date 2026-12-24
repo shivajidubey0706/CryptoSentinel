@@ -3,8 +3,10 @@
 # SQLite database, user accounts and model artefacts live in /app/data.
 # Render's free web services have no persistent disk and sleep when idle. There
 # the app starts from the bundle in backend/seed/ (candles, models, forecasts),
-# but accounts and watchlists are lost at every restart. Keeping those needs
-# this paid plan with the disk below.
+# but accounts and watchlists are lost at every restart. To keep them, either
+# use this paid plan with the disk below, or set DATABASE_URL to a PostgreSQL
+# database (Neon Free works; see docs/DATABASE_MIGRATION.md), then use
+# `plan: free` and remove the `disk` block.
 services:
   - type: web
     name: cryptosentinel-api
@@ -20,6 +22,8 @@ services:
       - key: JOB_TOKEN
         generateValue: true
       - key: PROXY_SHARED_SECRET
+        sync: false
+      - key: DATABASE_URL        # secret; optional with a disk, needed on the free plan
         sync: false
       - key: COINGECKO_API_KEY   # free Demo key; without it Render's shared IPs often get HTTP 429
         sync: false

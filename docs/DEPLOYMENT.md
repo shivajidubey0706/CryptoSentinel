@@ -1,36 +1,43 @@
 # Deployment guide
 
-## 0. What is deployed today (observed 17 Dec 2026)
+## 0. Current state and release steps
+
+Observed on 19 Dec 2026, read-only:
 
 | Part | Finding |
 | --- | --- |
-| Frontend | Vercel, `https://crypto-sentinel-six.vercel.app`. All pages return 200 and the proxy reaches the backend. |
-| Backend | Render (`x-render-origin-server: uvicorn`), same API as `main` before this branch. |
-| Storage | **Not persistent.** When woken, the backend had 0 candles, 0 models and job history starting at run 1. Every sleep or deploy wipes the database, **including user accounts and watchlists**. |
-| Predictions | "No trained model yet" for every coin, because of the empty database. |
-| CoinGecko | HTTP 429 (shared Render IP, no API key), so market cap, supply and market-wide volume were missing. |
-| Daily workflow | 15 scheduled runs, **15 failures**, all at "Wake the API" with curl exit code 3 (malformed URL): the secret `API_BASE_URL` is empty or missing. |
-| Sitemap | Pointed to `http://localhost:3000` (`NEXT_PUBLIC_SITE_URL` not set). |
+| Frontend | Vercel, `https://crypto-sentinel-six.vercel.app`, built from `main` |
+| Backend | Render Free, healthy, `data_mode: live`, 36 of 36 forecasts current, price models `pm-1.1.0` |
+| Storage | **Not persistent.** The database file is created again at every restart, so accounts and watchlists are lost |
+| Daily workflow | Succeeds |
+| Binance / Coinbase | Binance works from Render; Coinbase is only called when it fails |
+| CoinGecko | HTTP 429: no API key on a shared address, so market cap, supply and market-wide volume can be missing |
+| GDELT | HTTP 429 at times; the RSS feeds cover the news |
 
-The production fixes (`cryptosentinel-production-fixes`) were merged and are live since 18 Dec 2026. The research-page update is on `research-live-data` and has **not** been deployed; the live research page keeps showing the old dataset until you merge it and complete the steps below.
+The branch `release-candidate` contains PostgreSQL storage, the `pm-1.2.0` price models and the new Predictions page. It also contains a back-off for CoinGecko, headlines in Ask AI, a Content Security Policy and browser tests. It is **not deployed** until you do the steps below, in this order.
 
-### What you need to do
+1. **Neon**: create the project, copy your data and keep a dump ([DATABASE_MIGRATION.md](DATABASE_MIGRATION.md), set-up steps 1–3).
+2. **Render → Environment**: add `DATABASE_URL` (Neon's *pooled* string) and `COINGECKO_API_KEY`. The version that is live now ignores `DATABASE_URL`, so it can be set before the release. Check the other variables in section 3.
+3. **GitHub**: push `release-candidate`, open a pull request to `main`, wait until CI is green, merge. It contains everything from pull request #4.
+4. **Render and Vercel** deploy `main` by themselves if auto-deploy is on; otherwise *Manual Deploy → Deploy latest commit* and *Redeploy*.
+5. **Verify on the live site**, section 7.
 
-1. **Merge** the pull request. Vercel and Render redeploy from `main` if auto-deploy is on; otherwise use *Redeploy* (Vercel) and *Manual Deploy → Deploy latest commit* (Render).
-2. **GitHub** → Settings → Secrets and variables → Actions: add `API_BASE_URL` (the Render address, `https://….onrender.com`, not the Vercel one) and `JOB_TOKEN` (the same value as on Render).
-3. GitHub → Actions → *Daily market refresh* → **Run workflow**. It must end green; it now fails unless the backend confirms current data.
-4. **Render** → Environment: add `COINGECKO_API_KEY` (free Demo key from coingecko.com). Check `JOB_TOKEN`, `PROXY_SHARED_SECRET`, `COOKIE_SECURE=true` and `PUBLIC_SITE_URL`. If `DATA_MODE` is set to `sample`, change it to `live` or delete it, and delete `NEWS_SOURCES` if it is only `rss`. News needs no key. Optional: `CRYPTOPANIC_API_KEY` (from cryptopanic.com/developers/api) together with `NEWS_SOURCES=rss,gdelt,cryptopanic_api`.
-5. **Vercel** → Environment variables: `BACKEND_URL`, `PROXY_SHARED_SECRET` (same as Render) and `NEXT_PUBLIC_SITE_URL=https://crypto-sentinel-six.vercel.app`. Redeploy after changing them.
-6. **Decide on storage** (section 2a). Until then, treat accounts on the live site as temporary.
+**Do not merge a "Refresh price models and seed data" pull request made before this release.** The weekly job runs the code on `main`, so until then it trains with the old rules, and its newer date would replace the `pm-1.2.0` models. Close it and run the workflow again after the release.
 
-Verify: `/status` shows *Daily candles: Up to date* and *36 of 36 forecasts use the newest completed candle*, and `/research` shows LIVE next to daily closes, news headlines and forecasts.
+### CoinGecko key
+
+1. Create a free account at coingecko.com/en/developers/dashboard and add a **Demo** key.
+2. Render → Environment → `COINGECKO_API_KEY` = the key, then save and deploy.
+
+The key is optional in code and needed in practice on shared hosts. The backend sends it as the header `x-cg-demo-api-key` to `api.coingecko.com`. A **Pro** key does not work here: it needs another address. Demo includes 10,000 calls a month; at most one call per 5 minutes (`SNAPSHOT_TTL_SECONDS=300`) uses up to 8,640. Never put the key in Vercel, GitHub or a `NEXT_PUBLIC_` variable. To check it, `/status` must show CoinGecko as healthy.
 
 ## 1. Architecture in production
 
 ```
 Browser ──HTTPS──► Next.js frontend (Vercel or any Node host)
-                      └─ /api/backend/* server-side proxy ──HTTPS──► FastAPI backend (container with a persistent disk)
-                                                                         ├─ SQLite: candles, snapshots, users, sessions, models
+                      └─ /api/backend/* server-side proxy ──HTTPS──► FastAPI backend (Render, one container)
+                                                                         ├─ PostgreSQL (Neon), when DATABASE_URL is set: accounts, and a permanent copy of collected data
+                                                                         ├─ SQLite: candles, snapshots, models (accounts too without DATABASE_URL)
                                                                          ├─ data/models/price/<version>/*.joblib
                                                                          └─ scheduler (in-process) or external cron → /jobs/market-refresh
 ```
@@ -41,27 +48,27 @@ The browser only ever talks to the frontend's own origin, so the session cookie 
 
 | Need | Why | Options |
 | --- | --- | --- |
-| **Persistent disk** for `backend/data/` | SQLite database (users, watchlists, candles) and model files | Render/Railway/Fly.io paid instance with a volume, a VPS, or Docker with a named volume. Free tiers without disks lose all accounts on restart. |
-| **One backend process** | SQLite allows one writer; the scheduler lease assumes one active scheduler | Run a single Uvicorn worker (the Dockerfile does). For multiple instances, move to PostgreSQL first (not implemented). |
+| **Permanent storage**: PostgreSQL through `DATABASE_URL`, or a persistent disk for `backend/data/` | Accounts, watchlists, predictions, candles | Render/Railway/Fly.io paid instance with a volume, a VPS, or Docker with a named volume. Free tiers without disks lose all accounts on restart. |
+| **One backend process** | SQLite allows one writer; the scheduler lease assumes one active scheduler | Run a single Uvicorn worker (the Dockerfile does). `DATABASE_URL` does not change this: each process has its own SQLite copy and job lock. |
 | ~1 GB RAM for training | pandas/scikit-learn training (~1 min/coin) and scrypt hashing (~128 MB per login) | Starter instances are enough; lower `SCRYPT_N` only if memory is very tight. |
 | Outbound HTTPS to Binance, Coinbase, CoinGecko | Data | Binance returns HTTP 451 in some regions (notably US-hosted clouds). Coinbase is the automatic fallback for candles and prices; check `/status` after deploying. |
 
 ### 2a. Storage: what survives on which host
 
-| Data | Free host without a disk | Host with a disk at `/app/data` |
-| --- | --- | --- |
-| Candles | Restored from `backend/seed/`, newest days fetched again at start | Kept |
-| Price models and their evaluation | Restored from `backend/seed/` | Kept; newer bundles are adopted |
-| Prediction history | Only what is in the bundle; later forecasts are lost | Kept, append-only |
-| Sentiment study | Restored from `backend/seed/` | Kept |
-| **Accounts, sessions, watchlists** | **Lost at every restart or sleep** | Kept |
+| Data | Free host without a disk or `DATABASE_URL` | Free host with `DATABASE_URL` | Host with a disk at `/app/data` |
+| --- | --- | --- | --- |
+| Candles | Restored from `backend/seed/`, newest days fetched again at start | Bundle plus the saved days | Kept |
+| Price models and their evaluation | Restored from `backend/seed/` | Restored from `backend/seed/` | Kept; newer bundles are adopted |
+| Prediction history | Only what is in the bundle; later forecasts are lost | Kept | Kept, append-only |
+| Sentiment study | Restored from `backend/seed/` | Bundle plus the saved days | Kept |
+| **Accounts, sessions, watchlists** | **Lost at every restart or sleep** | Kept | Kept |
 
 **SQLite itself is suitable** for this app: one process, small writes, WAL mode, a 30 s busy timeout. The problem is only a host that deletes the file. Two ways to fix it:
 
-- **Recommended: a disk.** Move the Render service to a paid instance and attach a 1 GB disk at `/app/data` (this is what `render.yaml` describes), then set `SCHEDULER_ENABLED=true`. No code change.
-- **Managed PostgreSQL**, if the backend must stay on a free instance. Only `users`, `sessions`, `password_resets`, `watchlist` and `user_preferences` need it, because everything else can be rebuilt. Plan: add a `DATABASE_URL` setting and a small repository layer for those five tables (`services/auth.py`, `routers/account.py`), create them in PostgreSQL, copy existing rows, and switch reads over once the row counts match. Not implemented; nothing was migrated.
+- **Free option: PostgreSQL on Neon.** Set `DATABASE_URL` in Render; accounts, watchlists and collected data then survive restarts. Steps, limits and rollback: [DATABASE_MIGRATION.md](DATABASE_MIGRATION.md).
+- **Paid option: a disk.** Move the Render service to a paid instance and attach a 1 GB disk at `/app/data` (this is what `render.yaml` describes), then set `SCHEDULER_ENABLED=true`. No code change.
 
-The status page shows when the database file was created. If that date keeps moving, the disk is not being kept.
+The status page shows when the database file was created. Without a disk that date moves at every restart, also with `DATABASE_URL`. `storage.permanent.ok: true` in `/api/v1/data-status` shows that PostgreSQL works.
 
 ### 2b. The seed bundle (`backend/seed/`)
 
@@ -109,6 +116,7 @@ Required production environment (`backend/.env.example` documents everything):
 | `PROXY_SHARED_SECRET` | Random string, same as the frontend's |
 | `SCHEDULER_ENABLED` | `true` on an always-on host; otherwise `false` + cron (section 5) |
 | `AUTO_CATCH_UP` | `true` (default): restore the seed bundle and run an overdue refresh at start-up or on a page view |
+| `DATABASE_URL` | Secret. PostgreSQL connection string (Neon, pooled). Set it only in Render, never in Git, GitHub or Vercel |
 | `DATA_MODE` | `live` (default) or `sample` (no fetching for the sentiment study) |
 | `NEWS_SOURCES` | `rss,gdelt` (default, no keys). Add `cryptopanic_api` or `reddit` with their keys |
 | `COINGECKO_API_KEY` | Free Demo key. Needed in practice on shared hosts, where anonymous calls get HTTP 429 |
@@ -130,7 +138,7 @@ Vercel: import the repository with root directory `frontend`, then set
 | `PROXY_SHARED_SECRET` | Same value as the backend |
 | `NEXT_PUBLIC_SITE_URL` | `https://<your-site>` |
 
-Any Node host: `npm ci && npm run build && npm start` (port 3000). Security headers (HSTS, `X-Frame-Options: DENY`, nosniff, referrer and permissions policies) are set in `next.config.ts`.
+Any Node host: `npm ci && npm run build && npm start` (port 3000). Security headers (Content Security Policy, HSTS, `X-Frame-Options: DENY`, nosniff, referrer and permissions policies) are set in `next.config.ts`.
 
 ## 5. Scheduling
 
@@ -179,11 +187,14 @@ python scripts/verify_models.py         # artefacts load, metrics recompute, inf
 
 ## 7. Deployment checklist
 
-- [ ] Persistent volume mounted at `backend/data`
+- [ ] `DATABASE_URL` set on the backend and `/api/v1/data-status` shows `storage.permanent.ok: true` (or a persistent volume at `backend/data`)
+- [ ] A test account with a watchlist entry still works after *Restart service* in Render
 - [ ] `JOB_TOKEN` (≥ 32 chars) and `PROXY_SHARED_SECRET` set as platform secrets; `/status` shows job endpoints **Protected**; `COOKIE_SECURE=true`
 - [ ] `CORS_ORIGINS` and `PUBLIC_SITE_URL` set to the real HTTPS origin
 - [ ] Single backend worker
 - [ ] `/api/v1/ready` returns 200 with 36 active price models (restored from the bundle)
+- [ ] `/predictions` shows the 80% range and a track record for BTC, ETH and XRP, not "not measured"
+- [ ] `/status` shows CoinGecko as healthy
 - [ ] The *Daily market refresh* workflow has finished green at least once
 - [ ] `/status` shows Binance or Coinbase succeeding from the host's region
 - [ ] `/status` shows the scheduler as **Scheduled** (or an external cron is configured), and at least one scheduled run has succeeded
