@@ -35,6 +35,7 @@ import pandas as pd
 from app.config import ASSET_REGISTRY, SAMPLE_NEWS, settings
 from app.db import IngestionLog, get_conn, utc_now
 from app.services import http
+from app.services import jobs
 from app.services.jobs import provider_call
 from app.services.text_processing import (
     clean_text,
@@ -235,6 +236,8 @@ GDELT_URL = "https://api.gdeltproject.org/api/v2/doc/doc"
 GDELT_MAX = 250          # records per request, the API's own limit
 GDELT_MIN_INTERVAL = 8   # the API allows one request every 5 seconds
 GDELT_RETRY_WAIT = 30    # it also refuses requests under load (HTTP 429); ask again after this long
+GDELT_MAX_WAIT = 120     # longest Retry-After honoured inside one run; a longer one ends the run
+GDELT_MAX_REFUSALS = 3   # rate-limit refusals in one run before the rest is left to the next run
 # These sites publish dozens of headlines a day. An archive answer with fewer
 # means a hole in the archive, not a day without news, and is never counted as one.
 ARCHIVE_MIN_PER_DAY = 5
@@ -315,6 +318,10 @@ def fill_news_gaps(max_requests: int = 6, window_days: int = 45) -> dict:
     Stops at the request budget, refused requests included; the rest is picked
     up by the next run. Raises only when no request at all succeeded."""
     stats = {"seen": 0, "inserted": 0, "requests": 0, "refused": 0, "days_covered": 0, "truncated_days": []}
+    until = jobs.cooldown_until("gdelt")
+    if until:  # it refused with HTTP 429 recently: asking again now only extends the limit
+        raise http.ProviderError(f"GDELT not asked: paused after HTTP 429 until {jobs.cooldown_text(until)}; "
+                                 f"{len(uncovered_days())} day(s) left for a later run")
     days = uncovered_days()
     windows: list[tuple[datetime, datetime]] = []
     while days:
@@ -333,8 +340,14 @@ def fill_news_gaps(max_requests: int = 6, window_days: int = 45) -> dict:
             error = exc
             stats["refused"] += 1
             windows.append((start, end))
+            limited = "HTTP 429" in str(exc)
+            asked = exc.retry_after
+            if limited and (stats["refused"] >= GDELT_MAX_REFUSALS or (asked or 0) > GDELT_MAX_WAIT):
+                stats["stopped"] = "rate limited (HTTP 429); the rest waits for the next run"
+                break
             if stats["requests"] < max_requests:
-                time.sleep(GDELT_RETRY_WAIT)
+                # Under load it refuses for a while: wait longer after each refusal.
+                time.sleep(min(GDELT_MAX_WAIT, max(asked or 0, GDELT_RETRY_WAIT * 2 ** (stats["refused"] - 1))))
             continue
         if len(records) >= GDELT_MAX:  # cut off by the API limit: keep the complete days, continue from there
             last = _midnight(records[-1]["published_at"].date())

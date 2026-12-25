@@ -7,7 +7,9 @@
 - Bounded retries with exponential back-off and full jitter for transient
   failures (network errors, timeouts, HTTP 5xx); HTTP 429 honours
   Retry-After up to `max_wait`; other 4xx are not retried.
-- At most PER_HOST_CONCURRENCY requests in flight per provider host.
+- At most PER_HOST_CONCURRENCY requests in flight per provider host, and
+  for hosts with a published per-minute limit a minimum gap between
+  requests (MIN_INTERVAL), so bursts never trip the limit.
 - Error messages are short, safe summaries (category + host), never URLs
   with keys, headers or response bodies.
 - A small in-memory response cache so dashboard refreshes never hammer a
@@ -39,6 +41,11 @@ _cache_lock = threading.Lock()
 _client: httpx.Client | None = None
 _client_lock = threading.Lock()
 _host_slots: dict[str, threading.BoundedSemaphore] = {}
+# Seconds between two requests to the same host. CoinGecko's keyless tier
+# allows a few calls a minute from a shared IP; GDELT asks for one every 5 s.
+MIN_INTERVAL = {"api.coingecko.com": 2.5, "api.gdeltproject.org": 5.5}
+_host_next: dict[str, float] = {}
+_spacing_lock = threading.Lock()
 
 
 class ProviderError(RuntimeError):
@@ -74,6 +81,19 @@ def close() -> None:
 def _slot(host: str) -> threading.BoundedSemaphore:
     with _client_lock:
         return _host_slots.setdefault(host, threading.BoundedSemaphore(PER_HOST_CONCURRENCY))
+
+
+def _wait_turn(host: str) -> None:
+    """Reserve the next request time for a spaced host, then sleep until it."""
+    gap = MIN_INTERVAL.get(host)
+    if not gap:
+        return
+    with _spacing_lock:
+        now = time.monotonic()
+        at = max(now, _host_next.get(host, 0.0))
+        _host_next[host] = at + gap
+    if at > now:
+        time.sleep(at - now)
 
 
 def describe(exc: Exception) -> str:
@@ -130,6 +150,7 @@ def get(
         try:
             with _slot(host):
                 for dial in range(1, connect_attempts + 1):
+                    _wait_turn(host)
                     try:
                         resp = client().get(url, params=params, headers=merged_headers, **options)
                         break

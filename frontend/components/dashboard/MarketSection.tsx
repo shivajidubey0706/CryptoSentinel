@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { TimeSeriesChart, type SeriesSpec } from '@/components/charts/TimeSeriesChart';
 import type { Range } from '@/components/dashboard/Dashboard';
 import { Empty, ErrorBox, Loading, Panel, SectionTitle, Tag } from '@/components/dashboard/Panel';
@@ -17,6 +17,19 @@ export function MarketSection({ symbol, range, assets, onSelect }: { symbol: str
   const market = useApi<MarketResponse>(asset?.has_data ? `/market/${symbol}${qs({ start: range.start, end: range.end })}` : null);
   const [showTable, setShowTable] = useState(false);
   const rows = market.data?.rows;
+  // The card above and this chart come from two requests. If the chart's newest
+  // close is older than the card's (it was loaded while new candles were being
+  // stored), load it again once for that day instead of showing two prices.
+  const chartLast = rows?.at(-1)?.date;
+  const cardLast = asset?.last_date;
+  const reloadedFor = useRef<string | null>(null);
+  const { mutate: reloadMarket } = market;
+  useEffect(() => {
+    if (!chartLast || !cardLast || chartLast >= cardLast || (range.end && range.end < cardLast)) return;
+    if (reloadedFor.current === `${symbol}:${cardLast}`) return;
+    reloadedFor.current = `${symbol}:${cardLast}`;
+    reloadMarket();
+  }, [chartLast, cardLast, range.end, symbol, reloadMarket]);
 
   const priceSeries = useMemo<SeriesSpec[]>(() => [
     { id: 'close', label: `${symbol} daily close (USD)`, kind: 'area', color: 'var(--series-1)', data: (rows ?? []).map(r => ({ time: r.date, value: r.close })) },

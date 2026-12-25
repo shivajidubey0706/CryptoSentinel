@@ -60,9 +60,14 @@ class JobRun:
         return False
 
 
+PAUSED_PROVIDERS = ("coingecko", "gdelt")  # callers leave these alone after an HTTP 429 (see cooldown_until)
 COOLDOWN_BASE = 300     # wait after the first HTTP 429; doubles with each further one
 COOLDOWN_CAP = 1800
 _asked_until: dict[str, float] = {}  # provider → time until which it asked not to be called
+
+
+def cooldown_text(until: float) -> str:
+    return datetime.fromtimestamp(until, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def cooldown_until(provider: str) -> float:
@@ -216,7 +221,7 @@ def providers() -> list[dict]:
         rows = [dict(r) for r in conn.execute("SELECT * FROM provider_status ORDER BY provider").fetchall()]
     out = []
     for r in rows:
-        until = cooldown_until(r["provider"]) if r["provider"] == "coingecko" else 0  # the only one callers pause
+        until = cooldown_until(r["provider"]) if r["provider"] in PAUSED_PROVIDERS else 0
         paused = datetime.fromtimestamp(until, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if until else None
         out.append(r | classify(r, now) | {"role": ROLES.get(r["provider"]), "paused_until": paused})
     return out

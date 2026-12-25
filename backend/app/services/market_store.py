@@ -260,7 +260,14 @@ def refresh_tickers(trigger: str = "cli", max_wait: float = 60.0) -> dict:
         lock.release()
 
 
-def refresh_snapshots(trigger: str = "cli", max_wait: float = 60.0) -> dict:
+def refresh_snapshots(trigger: str = "cli", max_wait: float = 60.0, force: bool = False) -> dict:
+    """CoinGecko market snapshot. Skipped (nothing is called, nothing stored)
+    while CoinGecko is paused after an HTTP 429, unless `force`: asking again
+    during the pause only keeps the limit active. The stored snapshot is then
+    served with its real age."""
+    until = 0.0 if force else jobs.cooldown_until("coingecko")
+    if until:
+        return {"status": "paused", "provider": "coingecko", "until": jobs.cooldown_text(until)}
     lock = job_lock("snapshots")
     if not lock.acquire(blocking=False):
         return {"status": "busy"}
