@@ -74,3 +74,13 @@ def postgres(monkeypatch, isolated_settings):
     pg.close()
     with psycopg.connect(server, autocommit=True) as admin:
         admin.execute(f"DROP DATABASE {name} WITH (FORCE)")
+
+
+@pytest.fixture(autouse=True)
+def no_request_spacing(monkeypatch):
+    """The per-host gap between provider requests is a production safeguard;
+    tests that check it set it themselves."""
+    from app.services import http
+
+    monkeypatch.setattr(http, "MIN_INTERVAL", {})
+    monkeypatch.setattr(http, "_host_next", {})

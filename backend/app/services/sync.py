@@ -49,7 +49,7 @@ RETRY_SECONDS = 300
 TEXT_FROM_KEY = "sync_text_from"
 STATUS_KEY = "sync_status"
 BUNDLE_KEY = "bundle_saved"
-STATE_KEYS = ("last_daily_refresh", "last_weekly_train")  # the rest of app_state describes one server only
+STATE_KEYS = ("last_daily_refresh", "last_weekly_train", "last_cron_call")  # the rest of app_state describes one server only
 
 
 @dataclass(frozen=True)

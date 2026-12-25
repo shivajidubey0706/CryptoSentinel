@@ -29,6 +29,9 @@ jobs:
     env:
       API_BASE_URL: ${{ secrets.API_BASE_URL }}
       JOB_TOKEN: ${{ secrets.JOB_TOKEN }}
+      # Recorded by the backend (after the token check) so the status page can
+      # show that refreshes are scheduled; a manual run is not counted as one.
+      JOB_SOURCE: ${{ github.event_name == 'schedule' && 'cron' || 'manual' }}
     steps:
       - name: Check the configuration
         run: |
@@ -45,11 +48,11 @@ jobs:
       - name: Start the refresh job
         run: |
           echo "STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
-          code=$(curl -sS --retry 3 --retry-delay 10 --max-time 90 -o body.txt -w '%{http_code}' -X POST -H "X-Job-Token: $JOB_TOKEN" "$API/api/v1/jobs/market-refresh")
+          code=$(curl -sS --retry 3 --retry-delay 10 --max-time 90 -o body.txt -w '%{http_code}' -X POST -H "X-Job-Token: $JOB_TOKEN" -H "X-Job-Source: $JOB_SOURCE" "$API/api/v1/jobs/market-refresh")
           cat body.txt; echo
           case "$code" in
             200) ;;
-            409) echo "A refresh is already running; waiting for it." ;;
+            409) echo "A refresh is already running (usually the catch-up the wake-up request started); waiting for it." ;;
             401|403) echo "::error::The backend rejected the token: JOB_TOKEN here and on the backend differ."; exit 1 ;;
             503) echo "::error::Job endpoints are disabled: set JOB_TOKEN (32+ characters) on the backend."; exit 1 ;;
             *) echo "::error::Unexpected HTTP $code"; exit 1 ;;
