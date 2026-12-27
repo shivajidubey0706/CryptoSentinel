@@ -49,12 +49,14 @@ def last_completed_utc_day(now: datetime | None = None) -> date:
 def fetch_coingecko(symbol: str, days: int = 365) -> pd.DataFrame:
     asset = ASSET_REGISTRY[symbol]
     headers = {"x-cg-demo-api-key": settings.coingecko_api_key} if settings.coingecko_api_key else None
-    data = http.get(
-        f"https://api.coingecko.com/api/v3/coins/{asset.coingecko_id}/market_chart",
-        params={"vs_currency": "usd", "days": str(min(days, 365)), "interval": "daily"},
-        headers=headers,
-        ttl=900,
-    )
+    from app.services.jobs import provider_call
+    with provider_call("coingecko"):  # a 429 here pauses CoinGecko for every caller
+        data = http.get(
+            f"https://api.coingecko.com/api/v3/coins/{asset.coingecko_id}/market_chart",
+            params={"vs_currency": "usd", "days": str(min(days, 365)), "interval": "daily"},
+            headers=headers,
+            ttl=900,
+        )
     return normalise_coingecko(data)
 
 
@@ -203,6 +205,12 @@ def refresh_live_prices(symbols: list[str] | None = None) -> dict[str, dict]:
             fetch = {"coingecko": fetch_coingecko, "binance": fetch_binance}.get(provider)
             if fetch is None:
                 continue
+            if provider == "coingecko":
+                from app.services import jobs
+                until = jobs.cooldown_until("coingecko")
+                if until:
+                    report[symbol]["errors"].append(f"coingecko: paused after HTTP 429 until {jobs.cooldown_text(until)}")
+                    continue
             try:
                 with IngestionLog("market", f"{provider}:{symbol}") as entry:
                     df = fetch(symbol)

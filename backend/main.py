@@ -262,7 +262,9 @@ def status():
 def research_status():
     """What is current and what is not, per asset. Starts an overdue update."""
     started = scheduler.catch_up_in_background()
-    return research.status() | {"updating": started or pipeline.is_running()}
+    # The whole daily refresh counts, candle download included: a page that
+    # stopped waiting after the candles would keep showing the older closes.
+    return research.status() | {"updating": started or scheduler.refresh_running() or pipeline.is_running()}
 
 
 @app.get("/api/v1/research/{symbol}/news")
@@ -328,12 +330,17 @@ def live_quotes(request: Request):
     separate from the daily-close series used by the model."""
     if settings.data_mode != "live":
         return {"available": False, "reason": "Live quotes are disabled in sample mode (DATA_MODE=sample).", "quotes": []}
+    from app.services import jobs
+    until = jobs.cooldown_until("coingecko")
+    if until:  # no quote rather than a call that keeps the limit active
+        return {"available": False, "reason": f"CoinGecko asked us to slow down (HTTP 429); quotes resume after {jobs.cooldown_text(until)}.", "quotes": []}
     ids = ",".join(ASSET_REGISTRY[s].coingecko_id for s in settings.assets)
     try:
         headers = {"x-cg-demo-api-key": settings.coingecko_api_key} if settings.coingecko_api_key else None
-        data = http.get("https://api.coingecko.com/api/v3/simple/price",
-                        params={"ids": ids, "vs_currencies": "usd", "include_24hr_change": "true", "include_last_updated_at": "true"},
-                        headers=headers, ttl=60)
+        with jobs.provider_call("coingecko"):
+            data = http.get("https://api.coingecko.com/api/v3/simple/price",
+                            params={"ids": ids, "vs_currencies": "usd", "include_24hr_change": "true", "include_last_updated_at": "true"},
+                            headers=headers, ttl=60, max_wait=2)
     except http.ProviderError as exc:
         return {"available": False, "reason": str(exc), "quotes": []}
     quotes = []

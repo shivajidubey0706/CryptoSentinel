@@ -38,6 +38,11 @@ function shiftDate(iso: string, days: number) {
 
 export type Range = { start: string | null; end: string | null };
 
+/** What the dashboard shows that only changes when the server stores new data. */
+export function dataVersionOf(r: ResearchStatus): string {
+  return Object.entries(r.assets).map(([sym, a]) => `${sym}:${a.prices?.last_day ?? '-'}:${a.forecast?.data_day ?? '-'}`).sort().join('|');
+}
+
 export function Dashboard() {
   const assets = useApi<AssetsResponse>('/assets');
   const status = useApi<StatusResponse>('/status', { refreshInterval: 30000 });
@@ -62,6 +67,16 @@ export function Dashboard() {
     if (wasUpdating.current && !updating) mutate(key => typeof key === 'string' && key !== '/research/status');
     wasUpdating.current = updating;
   }, [updating, mutate]);
+  // Newer stored data can also arrive without this page seeing "updating" (an
+  // update between two polls, or one another tab started): reload as soon as
+  // the server reports a newer candle day or forecast for any asset.
+  const dataVersion = research.data ? dataVersionOf(research.data) : null;
+  const lastVersion = useRef<string | null>(null);
+  useEffect(() => {
+    if (dataVersion === null) return;
+    if (lastVersion.current !== null && lastVersion.current !== dataVersion) mutate(key => typeof key === 'string' && key !== '/research/status');
+    lastVersion.current = dataVersion;
+  }, [dataVersion, mutate]);
 
   return (
     <div className="space-y-5">

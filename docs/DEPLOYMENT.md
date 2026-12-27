@@ -158,9 +158,14 @@ About the GitHub schedule: scheduled workflows run only from the default branch,
 `/status` shows the real mode:
 - **Scheduled · in API**: `SCHEDULER_ENABLED=true`, and the thread runs inside the API.
 - **Scheduled · worker**: a separate `pipeline.py scheduler` process holds the lease.
-- **Not scheduled**: nothing runs automatically.
+- **Scheduled · GitHub Actions**: the `daily-refresh.yml` workflow called the protected job endpoint in the last 30 hours. Scheduled workflow runs send `X-Job-Source: cron` next to `X-Job-Token`; the backend reads that header only after the token check, so no browser can mark a call as scheduled. A call that finds a refresh already running (usually the start-up catch-up that the workflow's own wake-up request set off) counts too, because the refresh it asked for is happening. The note is kept in the permanent database, so a restart does not forget it. Manual (`workflow_dispatch`) runs are not counted.
+- **Not scheduled**: nothing has run automatically in the last 30 hours.
 
-It also shows how many scheduled runs have really been recorded. With **Not scheduled**, an overdue refresh still starts on the next page view or cron call (`AUTO_CATCH_UP`), but retraining only happens when triggered.
+It also shows how many scheduled runs have really been recorded (`scheduler` and `cron` triggers; `catch-up` runs are not counted). With **Not scheduled**, an overdue refresh still starts on the next page view or cron call (`AUTO_CATCH_UP`), but retraining only happens when triggered.
+
+### Rate-limited providers
+
+CoinGecko and GDELT answer HTTP 429 when asked too often (CoinGecko especially from Render's shared addresses without `COINGECKO_API_KEY`). After a 429 the provider is left alone on **every** path (page views, the daily refresh, live quotes, the history fallback, reachability probes) for 5 minutes, doubling with each further 429 up to 30 minutes, or for as long as its `Retry-After` asks (at most 24 h). The pause is derived from the stored provider status, so it survives a restart, and `/status` shows it (`paused_until`). Requests to both hosts are also spaced (CoinGecko 2.5 s, GDELT 5.5 s). A GDELT run stops after three refusals, waiting 30 s and then 60 s between them, and leaves the remaining days for the next run. Nothing is filled in while a provider is paused: the stored values are served with their real age, and days that were not collected stay uncollected.
 
 To schedule locally, choose one:
 - add `SCHEDULER_ENABLED=true` to `backend/.env` and restart the backend: daily refresh after 00:15 UTC, retraining on Sundays (about 20 min of CPU; set `WEEKLY_TRAIN_WEEKDAY=-1` to skip it);

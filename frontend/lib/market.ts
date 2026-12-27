@@ -153,7 +153,8 @@ export type DataStatus = {
   recent_runs: { id: number; job: string; trigger: string; started_at: string; finished_at: string | null; status: string; n_inserted: number; n_updated: number; error: string | null }[];
   scheduler: { enabled_in_api_process: boolean; running_here: boolean; daily_refresh_utc: string; weekly_train_weekday: number; quote_ttl_seconds: number; snapshot_ttl_seconds: number;
     last_daily_refresh: { at: string; day: string; status: string } | null; last_weekly_train: { at: string; version: string } | null;
-    mode: 'in_api_process' | 'external_worker' | 'not_scheduled'; mode_note: string; scheduled_runs_recorded: number; last_scheduled_run_at: string | null };
+    mode: 'in_api_process' | 'external_worker' | 'external_cron' | 'not_scheduled'; mode_note: string; scheduled_runs_recorded: number; last_scheduled_run_at: string | null;
+    external_cron?: { last_at: string | null; last_result: 'started' | 'already_running' | null; calls: number; active: boolean; active_window_hours: number } };
   price_models: { active_versions: { version: string; created_at: string; n_models: number }[]; latest_prediction_at: string | null; predictions_stored: number;
     status: { active: number; evaluated: number; artefacts_present: number; baseline_selected: number; predictions_current: number; trained_at: string | null } };
   storage: { database_created_at: string | null; seed: { at: string; bundle_created_at: string; candles_through: string } | null;

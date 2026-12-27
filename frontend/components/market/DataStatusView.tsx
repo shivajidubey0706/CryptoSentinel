@@ -46,6 +46,12 @@ function Tile({ label, tag, children }: { label: string; tag: ReactNode; childre
   );
 }
 
+const SCHEDULE_LABELS: Record<'in_api_process' | 'external_worker' | 'external_cron', string> = {
+  in_api_process: 'Scheduled · in API',
+  external_worker: 'Scheduled · worker',
+  external_cron: 'Scheduled · GitHub Actions',
+};
+
 export function DataStatusView() {
   const st = useApi<DataStatus>('/data-status', { refreshInterval: 30_000 });
   const s = st.data;
@@ -111,7 +117,7 @@ export function DataStatusView() {
       {/* ── scheduler + jobs ── */}
       <Panel title="Scheduler and jobs"
         sub={<>Configured times: daily refresh after {sched.daily_refresh_utc} UTC; retraining on {sched.weekly_train_weekday >= 0 ? `${WEEKDAYS[sched.weekly_train_weekday]}s` : '(disabled)'}.</>}
-        actions={sched.mode === 'not_scheduled' ? <Tag tone="warn">Not scheduled</Tag> : <Tag tone="live">{sched.mode === 'in_api_process' ? 'Scheduled · in API' : 'Scheduled · worker'}</Tag>}>
+        actions={sched.mode === 'not_scheduled' ? <Tag tone="warn">Not scheduled</Tag> : <Tag tone="live">{SCHEDULE_LABELS[sched.mode]}</Tag>}>
         <p className="mb-2 text-[13px] leading-6 text-[color:var(--ink-2)]">
           {sched.mode_note} Scheduled runs recorded: <strong>{sched.scheduled_runs_recorded}</strong>{sched.last_scheduled_run_at ? ` (latest ${fmtDateTime(sched.last_scheduled_run_at)})` : ''}.
         </p>
@@ -143,7 +149,7 @@ export function DataStatusView() {
             </tbody>
           </table>
         </div>
-        <p className="mt-2 text-[11.5px] text-[color:var(--ink-3)]">+ new rows / ~ updated rows. Trigger: scheduler, cli (command line) or api (page view or job endpoint).</p>
+        <p className="mt-2 text-[11.5px] text-[color:var(--ink-3)]">+ new rows / ~ updated rows. Trigger: scheduler, cron (scheduled workflow calling the job endpoint), catch-up (overdue refresh started at start-up or by a page view), cli (command line) or api (job endpoint).</p>
       </Panel>
 
       {/* ── models ── */}

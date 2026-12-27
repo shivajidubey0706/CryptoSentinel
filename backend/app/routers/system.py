@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 from datetime import date
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
 
 from app.config import BACKEND_DIR, settings
-from app.db import get_conn, get_state, utc_now
+from app.db import get_conn, get_state, set_state, utc_now
 from app.deps import job_token_state, limiter, require_job_token
 from app.services import jobs, market_store, scheduler, sync
 from app.services.jobs import job_lock
@@ -26,7 +26,8 @@ def data_status():
         models = [dict(r) for r in conn.execute(
             "SELECT version, MIN(created_at) AS created_at, COUNT(*) AS n_models FROM pm_models WHERE is_active=1 GROUP BY version ORDER BY created_at DESC").fetchall()]
         preds = conn.execute("SELECT MAX(created_at) AS t, COUNT(*) AS n FROM pm_predictions").fetchone()
-        sched_runs = conn.execute("SELECT COUNT(*) AS n, MAX(started_at) AS last FROM job_runs WHERE trigger='scheduler'").fetchone()
+        sched_runs = conn.execute(
+            f"SELECT COUNT(*) AS n, MAX(started_at) AS last FROM job_runs WHERE trigger IN {SCHEDULED_TRIGGERS}").fetchone()
         active = [dict(r) for r in conn.execute(
             "SELECT symbol, horizon, regressor, artifact_path, metrics_json IS NOT NULL AS evaluated, created_at FROM pm_models WHERE is_active=1").fetchall()]
         pred_days = [r["d"] for r in conn.execute(
@@ -42,12 +43,19 @@ def data_status():
     sched = scheduler.status()
     lease_holder = (sched.get("lease") or {}).get("holder")
     lease_fresh = bool(sched.get("lease")) and sched["lease"].get("expires", "") > utc_now()
+    cron = external_cron()
+    sched["external_cron"] = cron
     sched["mode"] = ("in_api_process" if sched["running_here"] else "external_worker" if lease_fresh
-                     else "not_scheduled")
+                     else "external_cron" if cron["active"] else "not_scheduled")
     sched["mode_note"] = {
         "in_api_process": "The scheduler thread runs inside this API process.",
         "external_worker": f"A separate scheduler worker holds the lease ({lease_holder}).",
-        "not_scheduled": "No scheduler runs on this server. "
+        "external_cron": "No scheduler thread runs on this server: an external cron (the GitHub Actions daily-refresh "
+                         f"workflow) calls the protected job endpoint. Last call {cron['last_at']} ({cron['last_result']}).",
+        "not_scheduled": "No scheduler runs on this server"
+                         + (f", and the external cron has not called in {CRON_ACTIVE_HOURS} hours"
+                            f" (last call {cron['last_at']})" if cron["last_at"] else "")
+                         + ". "
                          + ("An overdue daily refresh starts when a page is viewed or an external cron calls the job endpoint; "
                             if settings.auto_catch_up else "Daily candles and predictions only update when someone runs the job; ")
                          + "retraining is started separately.",
@@ -85,16 +93,50 @@ def data_status():
     }
 
 
-def _start(background: BackgroundTasks, name: str, fn) -> dict:
+# Triggers that mean "nobody had to look at a page": the in-process scheduler
+# and an external cron calling the protected job endpoint.
+SCHEDULED_TRIGGERS = ("scheduler", "cron")
+CRON_STATE = "last_cron_call"
+CRON_ACTIVE_HOURS = 30  # three calls a day are planned; one missed day still counts as scheduled
+JOB_SOURCES = {"cron": "cron", "manual": "api"}  # X-Job-Source value -> recorded trigger; anything else is "api"
+
+
+def external_cron() -> dict:
+    """The last call of the external cron, as recorded by the job endpoint.
+    Only a caller holding JOB_TOKEN can produce one, so it cannot be faked
+    from a browser. Saved to permanent storage with the other schedule notes."""
+    raw = get_state(CRON_STATE)
+    info = json.loads(raw) if raw else {}
+    last = info.get("at")
+    age_h = None
+    if last:
+        from datetime import datetime, timezone
+        age_h = (datetime.now(timezone.utc) - datetime.fromisoformat(last.replace("Z", "+00:00"))).total_seconds() / 3600
+    return {"last_at": last, "last_result": info.get("result"), "calls": info.get("calls", 0),
+            "active": age_h is not None and age_h <= CRON_ACTIVE_HOURS, "active_window_hours": CRON_ACTIVE_HOURS}
+
+
+def _note_cron(result: str) -> None:
+    raw = get_state(CRON_STATE)
+    calls = (json.loads(raw).get("calls", 0) if raw else 0) + 1
+    set_state(CRON_STATE, json.dumps({"at": utc_now(), "result": result, "calls": calls}))
+
+
+def _start(background: BackgroundTasks, name: str, fn, trigger: str = "api") -> dict:
     """Acquired atomically here (not inside the task), so two requests can
-    never both start the same job; released when the job finishes or fails."""
+    never both start the same job; released when the job finishes or fails.
+    A cron call that finds the job already running (typically the start-up
+    catch-up, which the cron's own wake-up request set off) is recorded too:
+    the refresh it asked for is happening."""
     lock = job_lock(f"api:{name}")
     if not lock.acquire(blocking=False):
+        if trigger == "cron":
+            _note_cron("already_running")
         raise HTTPException(409, f"'{name}' is already running.")
 
     def run():
         try:
-            fn(trigger="api")
+            fn(trigger=trigger)
         finally:
             lock.release()
 
@@ -103,14 +145,18 @@ def _start(background: BackgroundTasks, name: str, fn) -> dict:
     except Exception:
         lock.release()
         raise
-    return {"started": True, "job": name}
+    if trigger == "cron":
+        _note_cron("started")
+    return {"started": True, "job": name, "trigger": trigger}
 
 
 @router.post("/jobs/market-refresh", dependencies=[Depends(require_job_token)])
 @limiter.limit("6/hour")
-def job_market_refresh(request: Request, background: BackgroundTasks):
-    """New candles, market snapshot, predictions with the active models."""
-    return _start(background, "daily_refresh", scheduler.daily_refresh)
+def job_market_refresh(request: Request, background: BackgroundTasks, x_job_source: str | None = Header(None)):
+    """New candles, market snapshot, predictions with the active models.
+    `X-Job-Source: cron` marks a call from the scheduled workflow; it is only
+    read after the token check has passed."""
+    return _start(background, "daily_refresh", scheduler.daily_refresh, JOB_SOURCES.get((x_job_source or "").lower(), "api"))
 
 
 @router.post("/jobs/train-price-models", dependencies=[Depends(require_job_token)])

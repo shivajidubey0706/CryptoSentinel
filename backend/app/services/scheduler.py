@@ -50,6 +50,14 @@ TRAIN_RETRY_SECONDS = 6 * 3600
 _holder = f"{socket.gethostname()}:{os.getpid()}"
 _thread: threading.Thread | None = None
 _stop = threading.Event()
+_refreshing = 0                 # daily refreshes running in this process (any trigger)
+_refreshing_guard = threading.Lock()
+
+
+def refresh_running() -> bool:
+    """True while a daily refresh runs here, from the first candle download to
+    the last forecast. Pages use it to know that what they show may change."""
+    return _refreshing > 0
 
 
 def daily_refresh(trigger: str = "cli") -> dict:
@@ -59,8 +67,11 @@ def daily_refresh(trigger: str = "cli") -> dict:
     newest candle and every prediction succeeded; anything else is retried."""
     from app.services import market_store, pipeline, price_models
 
+    global _refreshing
     day = datetime.now(timezone.utc).date().isoformat()
     status = "error"
+    with _refreshing_guard:
+        _refreshing += 1
     try:
         report = {"candles": market_store.update_candles(trigger=trigger, job="daily_refresh")}
         report["snapshots"] = market_store.refresh_snapshots(trigger=trigger)
@@ -76,6 +87,8 @@ def daily_refresh(trigger: str = "cli") -> dict:
         return report
     finally:
         set_state("last_daily_refresh", json.dumps({"at": utc_now(), "day": day, "status": status, "trigger": trigger}))
+        with _refreshing_guard:
+            _refreshing -= 1
 
 
 def weekly_train(trigger: str = "cli") -> dict:
